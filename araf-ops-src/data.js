@@ -36,7 +36,7 @@ const PAY = {
   unpaid: { l: 'غير مدفوع', b: 'b-red' },
 };
 const SRC = {
-  direct_services: 'الخدمات المباشرة', cases: 'طلبات التوكيل', custom_case: 'قضية غير مدرجة', custom_service: 'خدمة غير مدرجة',
+  external_direct:'طلب خارجي', direct_services: 'الخدمات المباشرة', cases: 'طلبات التوكيل', custom_case: 'قضية غير مدرجة', custom_service: 'خدمة غير مدرجة',
   support_ticket: 'محوّل من الدعم', subscription: 'باقة منشأة', ai_assistant: 'المساعد القانوني',
   whatsapp: 'واتساب', call: 'اتصال', instagram: 'إنستغرام', linkedin: 'لينكدإن', referral: 'إحالة', old_customer: 'عميل سابق',
 };
@@ -44,24 +44,38 @@ const EXT_SRC = ['whatsapp', 'call', 'instagram', 'linkedin', 'referral', 'old_c
 
 /* ---------- الخدمات المباشرة ---------- */
 const SERVICES = [
-  { key: 'consultation', name: 'استشارة قانونية', price: 100, c: '#3B6C8C' },
-  { key: 'contract_review', name: 'مراجعة عقد', price: 150, c: '#C9A96E' },
-  { key: 'contract_draft', name: 'صياغة عقد', price: 250, c: '#6A5A8C' },
-  { key: 'najiz', name: 'خدمات منصة ناجز', price: 200, c: '#3D7759' },
-  { key: 'memo', name: 'إعداد مذكرة قانونية', price: 300, c: '#C4643F' },
-  { key: 'official_letter', name: 'صياغة خطاب رسمي', price: 150, c: '#7FA3B8' },
-  { key: 'gov_violation', name: 'اعتراض على مخالفة حكومية', price: 250, c: '#8A6AA0' },
-  { key: 'lawsuit_draft', name: 'تجهيز صحيفة دعوى', price: 200, c: '#4D8A6A' },
-  { key: 'court_session', name: 'حضور جلسة قضائية', price: 300, c: '#97773C' },
-  { key: 'execution_request', name: 'تقديم طلب تنفيذ عبر ناجز', price: 300, c: '#AE7B22' },
+  { key: 'consultation', name: 'استشارة قانونية', price: 200, c: '#3B6C8C' },
+  { key: 'case_study', name: 'طلب دراسة قضية', price: 400, c: '#C9A96E' },
+  { key: 'contract_review', name: 'مراجعة عقد', price: 300, c: '#6A5A8C' },
+  { key: 'contract_draft', name: 'صياغة عقد', price: 700, c: '#3D7759' },
+  { key: 'najiz', name: 'خدمات ناجز', price: 300, c: '#C4643F' },
+  { key: 'memo', name: 'إعداد مذكرة قانونية', price: 500, c: '#7FA3B8' },
+  { key: 'official_letter', name: 'صياغة خطاب رسمي', price: 400, c: '#8A6AA0' },
+  { key: 'gov_violation', name: 'الاعتراض على مخالفة حكومية', price: 500, c: '#4D8A6A' },
+  { key: 'lawsuit_draft', name: 'تجهيز صحيفة دعوى', price: 600, c: '#97773C' },
+  { key: 'court_session', name: 'حضور جلسة قضائية نيابة عن العميل', price: 300, c: '#AE7B22' },
+  { key: 'execution_request', name: 'تقديم طلب تنفيذ عبر ناجز', price: 300, c: '#3B6C8C' },
+  { key: 'custom_service', name: 'طلب خدمة غير مدرجة', price: null, c: '#A3ADB3' },
+];
+const CASE_TYPES = [
+  { key: 'alimony_case', name: 'قضية نفقة', price: 3800, c: '#C9A96E' },
+  { key: 'custody_case', name: 'قضية حضانة', price: 3800, c: '#6A5A8C' },
+  { key: 'child_visitation_case', name: 'قضية زيارة أبناء', price: 3800, c: '#3D7759' },
+  { key: 'labor_case', name: 'قضية عمالية', price: 4000, c: '#C4643F' },
+  { key: 'financial_claim_upto_100k', name: 'مطالبة مالية حتى 100 ألف', price: 4000, c: '#7FA3B8' },
+  { key: 'khula_case', name: 'طلب خلع', price: 3800, c: '#8A6AA0' },
+  { key: 'marriage_annulment_case', name: 'قضية فسخ نكاح', price: 4000, c: '#4D8A6A' },
+  { key: 'vehicle_damage_claim', name: 'مطالبة بأضرار مركبة', price: 4000, c: '#97773C' },
+  { key: 'custom_case', name: 'طلب توكيل في قضية غير مدرجة', price: null, c: '#A3ADB3' },
+];
+const LEGACY_SERVICES = [
   { key: 'tahaqaq_answer', name: 'أعراف تحقّق — إجابة قانونية', price: 49, c: '#C9A96E' },
   { key: 'tahaqaq_document', name: 'أعراف تحقّق — صحيفة أو مذكرة', price: 99, c: '#3B6C8C' },
   { key: 'tahaqaq_path', name: 'أعراف تحقّق — مسار القضية', price: 99, c: '#1B3A4B' },
   { key: 'tahaqaq_contract', name: 'أعراف تحقّق — عقد أو اتفاقية', price: 99, c: '#6A5A8C' },
   { key: 'tahaqaq_full', name: 'أعراف تحقّق — ملف القضية كاملًا', price: 299, c: '#3D7759' },
 ];
-const CASE_TYPES = [
-  { key: 'labor', name: 'قضية عمالية', price: 400, c: '#3B6C8C' },
+const LEGACY_CASES = [
   { key: 'commercial', name: 'قضية تجارية', price: 400, c: '#1B3A4B' },
   { key: 'family', name: 'قضية أحوال شخصية', price: 400, c: '#C9A96E' },
   { key: 'realestate', name: 'قضية عقارية', price: 400, c: '#7FA3B8' },
@@ -69,15 +83,59 @@ const CASE_TYPES = [
   { key: 'admin', name: 'قضية إدارية', price: 400, c: '#6A5A8C' },
   { key: 'financial', name: 'مطالبة مالية', price: 400, c: '#3D7759' },
 ];
-const SV = (k) => SERVICES.find((s) => s.key === k) || CASE_TYPES.find((s) => s.key === k) || { name: k, price: 0, c: '#A3ADB3' };
-// Historical intake labels, preserved without changing stored request data.
-const SERVICE_ALIASES = {'استشارة قانونية هاتفية':'consultation','خدمات ناجز':'najiz','رفع دعوى':'lawsuit_draft',
-  'الاعتراض على مخالفة حكومية':'gov_violation','حضور جلسة قضائية نيابة عن العميل':'court_session','طلب تنفيذ عبر ناجز':'execution_request',
-  'التوكيل في القضايا':'case_representation','طلب دراسة قضية والتوكيل فيها':'case_study','دراسة قضية والتوكيل':'case_study'};
-const serviceKey = value => {const text=String(value || '').trim();return [...SERVICES,...CASE_TYPES].find(s=>s.key===text || s.name===text)?.key || SERVICE_ALIASES[text] || text;};
+const CATALOG = [...SERVICES, ...CASE_TYPES];
+const HISTORICAL = [...LEGACY_SERVICES,...LEGACY_CASES];
+const ALL_TYPES = [...CATALOG,...HISTORICAL];
+const SV = k => ALL_TYPES.find(s=>s.key===k) || {name:k,price:null,c:'#A3ADB3'};
+const SERVICE_ALIASES = {
+  legal_consultation:'consultation',contract_drafting:'contract_draft',najiz_services:'najiz',
+  legal_memo:'memo',government_violation_objection:'gov_violation',statement_of_claim:'lawsuit_draft',
+  hearing_attendance:'court_session',labor:'labor_case','طلب خدمة غير موجودة':'custom_service',
+  'طلب قضية غير موجودة':'custom_case','خدمات منصة ناجز':'najiz','حضور جلسة قضائية':'court_session',
+  'اعتراض على مخالفة حكومية':'gov_violation','استشارة قانونية هاتفية':'consultation',
+  'رفع دعوى':'lawsuit_draft','طلب تنفيذ عبر ناجز':'execution_request',
+  'التوكيل في القضايا':'case_representation','طلب دراسة قضية والتوكيل فيها':'case_study','دراسة قضية والتوكيل':'case_study'
+};
+function serviceKey(value){
+  const text=String(value || '').trim();
+  return ALL_TYPES.find(s=>s.key===text || s.name===text)?.key || (Object.hasOwn(SERVICE_ALIASES,text)?SERVICE_ALIASES[text]:text);
+}
 const SERVICE_FALLBACK_NAMES = {custom_service:'خدمة مخصصة — الاسم غير محدد',general:'خدمة غير محددة',
   direct_services:'خدمة مباشرة — الاسم غير محدد','الخدمات المباشرة':'خدمة مباشرة — الاسم غير محدد',
-  case_representation:'توكيل قضية — النوع غير محدد',case_study:'دراسة قضية والتوكيل فيها',ai_assistant:'المساعد القانوني'};
+  case_representation:'توكيل قضية — النوع غير محدد',ai_assistant:'المساعد القانوني'};
+function resolveService(row) {
+  const type=serviceKey(row.service_type),name=String(row.service_name || '').trim(),byName=serviceKey(name);
+  const isCase=k=>[...CASE_TYPES,...LEGACY_CASES].some(s=>s.key===k);
+  const isDirect=k=>[...SERVICES,...LEGACY_SERVICES].some(s=>s.key===k);
+  const cases=type==='case_representation' || isCase(type) ||
+    (!isDirect(type) && (isCase(byName) || ['cases','custom_case'].includes(row.source)));
+  let key=type;
+  if(type==='case_representation')key=isCase(byName)?byName:'custom_case';
+  else if(!isCase(type)&&!isDirect(type)) key=cases?(isCase(byName)?byName:'custom_case'):(isDirect(byName)?byName:type||byName||'general');
+  const label=name || type || key;
+  const display=Object.hasOwn(SERVICE_FALLBACK_NAMES,label)?SERVICE_FALLBACK_NAMES[label]:
+    (/^[a-z][a-z0-9_]*$/i.test(label)?ALL_TYPES.find(s=>s.key===serviceKey(label))?.name || name || 'خدمة غير محددة':label);
+  return {service:key,service_name:display,kind:cases?'cases':'direct'};
+}
+function intakeSource(row) {
+  if(EXT_SRC.includes(row.ops_channel))return row.ops_channel;
+  const old=/^طلب خارجي — المصدر: ([^\n]+)/.exec(row.details || '');
+  return (old && EXT_SRC.find(k=>SRC[k]===old[1].trim())) || row.source || 'direct_services';
+}
+function catalogSelection(key,custom,amount,payment='manual_pending'){
+  const item=CATALOG.find(s=>s.key===key);
+  if(!item)throw new Error('اختر تصنيف الطلب');
+  const name=item.price===null?String(custom||'').trim():item.name;
+  if(!name || name.length>120)throw new Error('أدخل اسم الخدمة أو القضية حتى 120 حرفًا');
+  const raw=String(amount??'').trim();
+  if(!raw && item.price!==null)throw new Error('أدخل السعر');
+  if(raw && !/^\d{1,9}(?:\.\d{1,2})?$/.test(raw))throw new Error('أدخل سعرًا صحيحًا بالريال');
+  if(!['manual_pending','pending','paid','pending_quote'].includes(payment))throw new Error('راجع حالة الدفع');
+  if(!raw && payment==='paid')throw new Error('أدخل المبلغ المدفوع');
+  const cases=CASE_TYPES.includes(item);
+  return {type:cases?'case_representation':key,name,price:Number(raw),cases,
+    payment:!raw?'pending_quote':payment==='pending_quote'?'manual_pending':payment};
+}
 
 /* اتفاقية مستوى الخدمة الداخلية (مقترحة في هذا النموذج) */
 const SLA = { assign: 4, contact: 24, close: 72, remind: 48 };

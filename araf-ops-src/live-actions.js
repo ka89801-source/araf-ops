@@ -1,41 +1,58 @@
 /* All mutations are confirmed by the existing backend before UI success. */
 function liveBusy(button, label='جارٍ الحفظ…') {
+  if(button && typeof button.setAttribute!=='function')button=null;
   const controls=$$('#modal.show button, #modal.show input, #modal.show textarea, #modal.show select');
   if(button && !controls.includes(button)) controls.push(button);
+  if(button?.dataset?.a==='addNote' && $('#noteBox'))controls.push($('#noteBox'));
   const saved=controls.map(el=>[el,el.disabled]); const html=button?.innerHTML;
   controls.forEach(el=>el.disabled=true);
   if(button){button.setAttribute('aria-busy','true');button.innerHTML=ic('clock')+esc(label);}
   return ()=>{saved.forEach(([el,disabled])=>el.disabled=disabled);if(button){button.removeAttribute('aria-busy');button.innerHTML=html;}};
 }
-function livePrepareVerification() {
-  const verification={startedAt:Date.now(),promise:LIVE.store.verify()};
-  // Opening a modal starts verification; a failure is shown when saving.
-  verification.promise.catch(()=>{});
-  return verification;
+function acceptRequest(data) {
+  const row=mapRequest(data),i=REQUESTS.findIndex(r=>r.id===row.id);
+  LIVE.requestVersion++;
+  if(LIVE.store.rows)LIVE.store.rows[row.id]=data;
+  if(i<0)REQUESTS.unshift(row);else REQUESTS.splice(i,1,row);
+  rebuildMetrics();
+  return row;
 }
 LIVE.run = async function(key, task, message='حُفظ التغيير', options={}) {
-  if(LIVE.pending.has(key)) return;
-  LIVE.pending.add(key);
-  const resetBusy=liveBusy(options.button || $('#modal.show [data-a="liveSave"]') || $('#modal.show [data-a="doAssign"]'),options.busyLabel);
+  const lock=key.replace(/^delete:/,'request:');
+  if(LIVE.pending.has(lock))return;
+  LIVE.pending.add(lock);
+  const button=options.button || $('#modal.show [data-a="liveSave"],#modal.show [data-a="qaSave"],#modal.show [data-a="doAssign"],#modal.show [data-a="doConvert"]');
+  const resetBusy=liveBusy(button,options.busyLabel);
+  const status=!button?.setAttribute && lock.startsWith('request:')?$('#liveStatus span'):null;
+  if(status)status.textContent='جارٍ الحفظ…';
+  const draft=$('#noteBox')?.value, drawer=DR.stack.at(-1);
+  let confirmed=false;
   try {
-    const verification=options.verification;
-    if(verification && Date.now()-verification.startedAt<15000) await verification.promise;
-    else await LIVE.store.verify();
-    if (LIVE.store.user.id !== ME) throw new Error('تغير الحساب؛ أعد تحميل الصفحة');
+    if(LIVE.store.user?.id!==ME)throw new Error('تغير الحساب؛ أعد تحميل الصفحة');
     const result=await task();
-    const requestSaved=key.startsWith('request:') && result?.data?.id;
-    if(requestSaved){
-      LIVE.requestVersion++;
-      const row=mapRequest(result.data),i=REQUESTS.findIndex(r=>r.id===row.id);
-      if(i<0) REQUESTS.push(row); else REQUESTS.splice(i,1,row);
-      rebuildMetrics();
-    } else if(!options.local) await LIVE.refresh();
-    closeModal(); if(DR.stack.length) refreshDrawer(); rerender(); livePaintStatus();
+    confirmed=true;
+    if(result?.audit)result.audit.then(warning=>{if(warning)toast(warning,{info:true});});
+    const requestSaved=(key.startsWith('request:')||result?.created) && result?.data?.id;
+    if(requestSaved)acceptRequest(result.data);
+    else if(options.refresh)await LIVE.refresh(options.refresh);
+    resetBusy();
+    if(button?.closest?.('#modal'))closeModal();
+    if(drawer && DR.stack.at(-1)===drawer){
+      refreshDrawer();
+      if(draft && button?.dataset?.a!=='addNote' && $('#noteBox'))$('#noteBox').value=draft;
+    }
+    if(result?.created){
+      const route=REQ(String(result.data.id)).kind==='cases'?'cases':'requests';
+      Object.assign(S,{f:{},q:'',saved:'all',sort:'new',view:'list'});
+      S.visited.add(route);go(route);
+    }else if(lock.startsWith('request:'))paintRequest(lock.slice(8));
+    else rerender();
+    livePaintStatus();
     toast(result?.warning || message,{info:!!result?.warning});
-    if(result?.audit) result.audit.then(warning=>{if(warning)toast(warning,{info:true});});
     return result;
-  } catch(e) { toast(e.message || 'تعذر الحفظ. حدّث البيانات للتحقق قبل تكرار الإجراء',{info:true}); }
-  finally {LIVE.pending.delete(key);resetBusy();}
+  } catch(e) {
+    toast(confirmed?'تم الحفظ، تعذر تحديث العرض. حدّث الصفحة قبل المتابعة':e.message || 'تعذر تأكيد الحفظ. حدّث البيانات قبل تكرار الإجراء',{info:true});
+  } finally {LIVE.pending.delete(lock);resetBusy();if(status)livePaintStatus();}
 };
 function liveForm(title,body,save,label='حفظ') {
   openModal(`<div class="m-h"><h3 class="h2 grow">${esc(title)}</h3><button class="icon-btn" data-a="mClose">${ic('x')}</button></div><div class="m-b">${body}</div><div class="m-f"><button class="btn btn-q" data-a="mClose">إلغاء</button><button class="btn btn-p" data-a="liveSave">${esc(label)}</button></div>`);
@@ -45,25 +62,26 @@ const liveField=(label,id,value='',type='text')=>`<div class="field" style="marg
 const liveSelect=(label,id,options,value)=>`<div class="field" style="margin-bottom:14px"><label>${esc(label)}</label><select class="inp" id="${id}">${options.map(([k,l])=>`<option value="${esc(k)}" ${k===value?'selected':''}>${esc(l)}</option>`).join('')}</select></div>`;
 const liveNote=(label,id,value='')=>`<div class="field"><label>${esc(label)}</label><textarea class="inp" id="${id}">${esc(value)}</textarea></div>`;
 function statusChanges(row,status) {
+  if(!Object.hasOwn(ST,status)||status==='unknown')throw new Error('اختر حالة صحيحة');
   const now=new Date().toISOString(); const changes={status};
   if(['done','closed','cancelled'].includes(status)) Object.assign(changes,{closed_at:now,closed_by:ME});
   else Object.assign(changes,{closed_at:null,closed_by:null});
   if(status==='contacted' && !row.contacted_at) changes.contacted_at=now;
   return changes;
 }
-function setStatus(id,status) {
-  return LIVE.run('request:'+id,()=>LIVE.store.patchRequest(id,statusChanges(LIVE.store.rows[id],status)));
+function setStatus(id,status,button) {
+  return LIVE.run('request:'+id,()=>LIVE.store.patchRequest(id,statusChanges(LIVE.store.rows[id],status)),'حُفظ التغيير',{button:button?.setAttribute?button:null});
 };
-function assignTo(id,emp,verification) {
+function assignTo(id,emp,button) {
   return LIVE.run('request:'+id,()=>{
     LIVE.store.requireUser(true);
     if(!TEAM.some(t=>t.id===emp && t.status==='active'))throw new Error('اختر موظفًا نشطًا');
     return LIVE.store.assignRequest(id,emp);
-  },'حُفظ إسناد الطلب',{verification});
+  },'حُفظ إسناد الطلب',{button});
 };
 A.autoAssign=el=>{
   const best=TEAM.filter(t=>t.status==='active').sort((a,b)=>load(a.id)-load(b.id))[0];
-  if(!best)return toast('لا يوجد موظف نشط',{info:true}); return assignTo(el.dataset.id,best.id);
+  if(!best)return toast('لا يوجد موظف نشط',{info:true}); return assignTo(el.dataset.id,best.id,el);
 };
 A.autoAll=()=>{
   const list=REQUESTS.filter(r=>!r.assigned_to && isOpen(r));
@@ -72,13 +90,13 @@ A.autoAll=()=>{
     if(!active.length)throw new Error('لا يوجد موظف نشط');
     const loads=Object.fromEntries(active.map(t=>[t.id,empOpen(t.id).length]));let saved=0;
     for(const r of list){const emp=active.slice().sort((a,b)=>loads[a.id]-loads[b.id])[0];
-      try{await LIVE.store.patchRequest(r.id,{assigned_to:emp.id,assigned_by:ME,assigned_at:new Date().toISOString(),status:'assigned'},'assign','إسناد تلقائي');saved++;loads[emp.id]++;}
-      catch(e){await LIVE.refresh();throw new Error(`حُفظ ${saved} طلبًا وتوقف التوزيع: ${e.message}`);}}
+      try{const savedRow=await LIVE.store.assignRequest(r.id,emp.id);acceptRequest(savedRow.data);savedRow.audit.then(w=>{if(w)toast(w,{info:true});});saved++;loads[emp.id]++;}
+      catch(e){rerender();throw new Error(`حُفظ ${saved} طلبًا وتوقف التوزيع: ${e.message}`);}}
   },'اكتمل حفظ توزيع الطلبات'));
 };
 A.rebalance=()=>toast('اختر الطلب المطلوب ثم غيّر المسؤول عنه من نافذة الإسناد',{info:true});
-A.addNote=el=>{const text=val('noteBox');if(!text)return;return LIVE.run('request:'+el.dataset.id,()=>LIVE.store.addNote(el.dataset.id,text),'حُفظت الملاحظة');};
-A.reopen=el=>setStatus(el.dataset.id,REQ(el.dataset.id).assigned_to?'progress':'new');
+A.addNote=el=>{const text=val('noteBox');if(!text)return;return LIVE.run('request:'+el.dataset.id,()=>LIVE.store.addNote(el.dataset.id,text),'حُفظت الملاحظة',{button:el});};
+A.reopen=el=>setStatus(el.dataset.id,REQ(el.dataset.id).assigned_to?'progress':'new',el);
 A.statusModal=el=>{
   const id=el.dataset.id,row=LIVE.store.rows[id];
   liveForm('تغيير حالة الطلب',liveSelect('الحالة','liveState',Object.entries(ST).filter(([k])=>k!=='unknown').map(([k,v])=>[k,v.l]),row.status)+liveNote('تعليق داخلي','liveComment'),()=>LIVE.run('request:'+id,()=>{
@@ -96,32 +114,29 @@ A.closeReq=el=>{
 };
 A.quote=el=>{
   const id=el.dataset.id || el.dataset.v;
+  if(!canManage())return toast('التسعير متاح للإدارة',{info:true});
   liveForm('حفظ قيمة الطلب',liveField('القيمة النهائية بالريال','livePrice',REQ(id).price,'number')+'<p class="muted">تُحفظ القيمة في الطلب. إرسال عرض للعميل إجراء مستقل.</p>',()=>LIVE.run('request:'+id,()=>{
-    const price=Number(val('livePrice'));if(!val('livePrice') || !Number.isFinite(price)||price<0)throw new Error('أدخل قيمة صحيحة');
+    LIVE.store.requireUser(true);const price=Number(val('livePrice'));if(!/^\d{1,9}(?:\.\d{1,2})?$/.test(val('livePrice')) || !Number.isFinite(price)||price<0)throw new Error('أدخل قيمة صحيحة');
     return LIVE.store.patchRequest(id,{price,...(LIVE.store.rows[id].payment_status==='pending_quote'?{payment_status:'manual_pending'}:{})},'status_change','تسعير الطلب',{deferAudit:true});
   }));
 };
 A.changeService=el=>{
   const id=el.dataset.id,row=LIVE.store.rows[id];if(!row)return;
-  const choices=[...SERVICES.map(s=>({value:'direct:'+s.key,type:s.key,name:s.name,price:s.price})),
-    ...CASE_TYPES.map(s=>({value:'case:'+s.key,type:'case_representation',name:s.name,price:s.price})),
-    {value:'other',type:'custom_service',name:'خدمة أخرى',price:null}];
-  const current=choices.find(s=>s.type===row.service_type && (s.type!=='case_representation'||s.name===row.service_name));
-  liveForm('تغيير نوع الطلب',`<p class="muted" style="margin-bottom:14px">النوع الحالي: ${esc(row.service_name||row.service_type)}. سيُحفظ سعر الخدمة الجديدة مع نوع الطلب. حالة الدفع المسجلة لا تتغير، عدا الطلب الذي كان بانتظار التسعير.</p>`+
-    liveSelect('الخدمة المقدمة فعليًا','liveService',choices.map(s=>[s.value,s.name+(s.price===null?' — تسعير يدوي':' — '+fmt(s.price)+' ر.س')]),current?.value || 'other')+
-    liveField('اسم الخدمة عند اختيار خدمة أخرى','liveServiceName',current?'':row.service_name||'')+
-    liveField('السعر الجديد بالريال','liveServicePrice',current?.price ?? '', 'number')+
-    liveNote('سبب تغيير النوع','liveServiceReason'),()=>LIVE.run('request:'+id,async()=>{
-      const selected=choices.find(s=>s.value===val('liveService'));if(!selected)throw new Error('اختر نوع الطلب');
-      if(selected.value==='other'&&!val('liveServicePrice'))throw new Error('أدخل سعر الخدمة المخصصة');
-      const service={...selected,name:selected.value==='other'?val('liveServiceName'):selected.name,price:selected.value==='other'?Number(val('liveServicePrice')):selected.price};
-      const result=await LIVE.store.changeService(id,service,val('liveServiceReason'));
-      // A report for the old service must not remain visible after reclassification.
-      delete LEGAL.full['req:'+id];LEGAL.rows['req:'+id]={status:'outdated',key:'req:'+id};
-      return result;
+  if(!canManage())return toast('تغيير النوع والسعر متاح للإدارة',{info:true});
+  const current=resolveService(row);
+  const selected=CATALOG.find(s=>s.key===current.service);
+  liveForm('تغيير نوع الطلب',
+    '<p class="muted">النوع الحالي '+esc(current.service_name)+' — يحتفظ الطلب بحالة الدفع المسجلة.</p>'+
+    '<div class="form-grid">'+catalogFields('live',CATALOG)+'</div>'+
+    liveNote('سبب تغيير النوع','liveServiceReason'),()=>LIVE.run('request:'+id,()=>{
+      const service=catalogSelection(val('liveSv'),val('liveCustom'),val('livePrice'));
+      if(service.payment==='pending_quote')throw new Error('حدد السعر الجديد ولو كان صفرًا');
+      return LIVE.store.changeService(id,service,val('liveServiceReason'));
     },'حُفظ نوع الطلب وسعر الخدمة الجديدة'),'حفظ النوع والسعر');
-  const updatePrice=()=>{const item=choices.find(s=>s.value===val('liveService')),input=$('#liveServicePrice');input.readOnly=item?.value!=='other';input.value=item?.price ?? '';};
-  $('#liveService').onchange=updatePrice;updatePrice();
+  $('#liveSv').value=selected?.key || (current.kind==='cases'?'custom_case':'custom_service');
+  bindCatalog('live');
+  if(!selected || selected.price===null)$('#liveCustom').value=row.service_name||'';
+  $('#livePrice').value=row.payment_status==='pending_quote'?'':row.price??'';
 };
 A.saveCase=el=>LIVE.run('request:'+el.dataset.id,async()=>{
   const count=Number(val('cSess'));if(!Number.isInteger(count)||count<0)throw new Error('عدد الجلسات غير صالح');
@@ -130,21 +145,27 @@ A.saveCase=el=>LIVE.run('request:'+el.dataset.id,async()=>{
     case_next_action:val('cAct'),case_next_session_at:next?new Date(next+'T10:00:00+03:00').toISOString():null,
     case_followup_updated_at:new Date().toISOString(),case_followup_updated_by:ME,case_followup_updated_by_name:LIVE.store.user.name},'case_followup','تحديث متابعة القضية');
   drawerBack();return result;
-},'حُفظت متابعة القضية');
+},'حُفظت متابعة القضية',{button:el});
 A.qaSave=el=>LIVE.run('create:'+el.dataset.k,async()=>{
   const k=el.dataset.k,now=new Date().toISOString();
   if(!val('qName'))throw new Error('أدخل الاسم');
   if(k==='ext'||k==='case'){
-    if(!val('qPhone'))throw new Error('أدخل رقم الجوال');
-    const cases=k==='case'||val('qKind')==='cases';const price=k==='case'?0:Number(val('qPrice'));
-    if(!Number.isFinite(price)||price<0)throw new Error('السعر غير صالح');
-    const assigned=k==='case'?val('qEmp'):'';
-    return LIVE.store.insert('service_requests',{customer_name:val('qName'),customer_phone:val('qPhone'),
-      service_type:cases?'case_representation':val('qSv'),service_name:SV(val('qSv')).name,
-      source:cases?'custom_case':'external_direct',price,payment_status:k==='case'?'pending_quote':val('qPay'),
-      details:(k==='ext'?'طلب خارجي — المصدر: '+(SRC[val('qSrc')]||val('qSrc'))+'\n\n':'')+val('qDet'),attachments:[],
-      status:assigned?'assigned':'new',priority:k==='case'?'normal':val('qPri'),
-      ...(assigned?{assigned_to:assigned,assigned_by:ME,assigned_at:now}:{}),created_at:now,updated_at:now});
+    LIVE.store.requireUser(true);
+    const phone=val('qPhone').replace(/[\s-]/g,'').replace(/^(?:\+966|966|00966)5/,'05');
+    if(!/^05\d{8}$/.test(phone))throw new Error('أدخل رقم جوال صحيحًا');
+    const channel=val('qSrc'),cases=k==='case'||val('qKind')==='cases';
+    const selected=catalogSelection(val('qSv'),val('qCustom'),val('qPrice'),val('qPay')||'manual_pending');
+    if(!EXT_SRC.includes(channel) || cases!==selected.cases)throw new Error('راجع المصدر والتصنيف');
+    const assigned=k==='case'?val('qEmp'):'',priority=k==='case'?'normal':val('qPri');
+    if(!Object.hasOwn(PRI,priority)||val('qName').length>120||val('qDet').length>3000)throw new Error('راجع الاسم والتفاصيل والأولوية');
+    if(assigned&&!TEAM.some(t=>t.id===assigned&&t.status==='active'))throw new Error('اختر موظفًا نشطًا');
+    const data=await LIVE.store.insert('service_requests',{customer_name:val('qName'),customer_phone:phone,
+      service_type:selected.type,service_name:selected.name,
+      source:cases?(val('qSv')==='custom_case'?'custom_case':'cases'):'external_direct',
+      ops_channel:channel,ops_nonce:el.dataset.nonce,price:selected.price,payment_status:selected.payment,
+      details:val('qDet'),attachments:[],status:assigned?'assigned':'new',priority,
+      ...(assigned?{assigned_to:assigned,assigned_by:ME,assigned_at:now}:{})},true);
+    return {data,created:true,audit:LIVE.store.deferredAudit(data.id,'created','طلب خارجي — '+SRC[channel])};
   }
   if(k==='emp'){
     if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(val('qEmail')))throw new Error('أدخل بريدًا صحيحًا');
@@ -161,14 +182,16 @@ A.qaSave=el=>LIVE.run('create:'+el.dataset.k,async()=>{
     return {data,warning:data.email_sent?'':'حُفظ طلب التفعيل، لكن تعذر إرسال تنبيهه البريدي'};
   }
   throw new Error('نوع السجل غير مدعوم');
-},'حُفظ السجل في المنصة الحالية');
-// Keep the supplied conversion form; replace its demo callback each time it opens.
-const originalConvert=A.convert;
-A.convert=el=>{originalConvert(el); A.doConvert=b=>LIVE.run('ticket:'+b.dataset.id,async()=>{const result=await LIVE.store.convertTicket(b.dataset.id,val('cvSv'),SV(val('cvSv')).name,Number(val('cvPrice')),val('cvPay'));closeDrawer();return result;},'حُوّلت التذكرة إلى طلب');};
+},'حُفظ السجل في المنصة الحالية',{button:el,refresh:({emp:['team'],ent:['activation'],ticket:['support']})[el.dataset.k]});
+A.doConvert=el=>LIVE.run('ticket:'+el.dataset.id,async()=>{
+  const item=catalogSelection(val('cvSv'),val('cvCustom'),val('cvPrice'),val('cvPay'));
+  await LIVE.store.convertTicket(el.dataset.id,item.type,item.name,item.price,item.payment);
+  closeDrawer();
+},'حُوّلت التذكرة إلى طلب',{button:el,refresh:['support','requests']});
 A.tkClose=el=>LIVE.run('ticket:'+el.dataset.id,async()=>{
-  const {data,error}=await window.sb.from('support_tickets').update({status:'closed',updated_at:new Date().toISOString()}).eq('id',el.dataset.id).select('id').single();
+  const {data,error}=await LIVE.store.db.from('support_tickets').update({status:'closed',updated_at:new Date().toISOString()}).eq('id',el.dataset.id).in('status',['new','open']).select('id').single();
   if(error||!data)throw new Error(error?.message||'تعذر إغلاق التذكرة');closeDrawer();
-},'أُغلقت التذكرة. لم تُرسل رسالة للعميل');
+},'أُغلقت التذكرة. لم تُرسل رسالة للعميل',{button:el,refresh:['support']});
 const canManage=()=>['admin','manager'].includes(LIVE.store?.user?.role);
 const pendingDelete=id=>LIVE.deletes.find(d=>String(d.request_id)===String(id));
 function deleteActionLabel(id){const p=pendingDelete(id);return !p?'حذف الطلب':String(p.requested_by)===String(ME)?'بانتظار اعتماد الحذف':canManage()?'اعتماد الحذف':'طلب حذف معلّق';}
@@ -194,17 +217,16 @@ function askDelete(r){
     if(!canManage())return toast('هذا الإجراء متاح للإدارة',{info:true});
     liveForm('حذف الطلب',`<p>سيُرسل طلب الحذف للاعتماد من مستخدم إداري آخر.</p>`+liveNote('سبب الحذف','liveDeleteReason'),()=>LIVE.run('delete:'+r.id,async()=>{
       LIVE.store.requireUser(true); const reason=val('liveDeleteReason');if(!reason)throw new Error('اكتب سبب الحذف');
-      const row=await LIVE.store.insert('request_delete_requests',{request_id:r.id,requested_by:ME,requested_by_name:LIVE.store.user.name,status:'pending'},true);
-      LIVE.deleteVersion++;LIVE.deletes.push(row);
-      return {warning:await LIVE.store.audit(r.id,'delete_request','طلب حذف: '+reason)};
+      const {pending,activity}=await LIVE.store.requestDelete(r.id,reason);
+      LIVE.deleteVersion++;LIVE.deletes.push(pending);
+      if(activity)LIVE.acceptActivity(activity);
     },'سُجّل طلب الحذف وينتظر اعتماد مستخدم آخر'),'حذف الطلب');
   }
   $('#modal [data-a="liveSave"]')?.classList.add('btn-destructive');
 };
 function resetRequests(){liveForm('طلب تصفير العداد','<p>يسجل هذا الإجراء طلبًا للإدارة وفق الآلية الحالية.</p>',()=>LIVE.run('reset-request',()=>LIVE.store.insert('ops_reset_requests',{requested_by:ME,requested_by_name:LIVE.store.user.name,status:'pending'},true),'سُجّل طلب التصفير'),'إرسال الطلب');};
-A.resetReview=resetRequests;
-A.actContact=el=>LIVE.run('activation:'+el.dataset.id,()=>liveApi('ops-update-activation-request',{id:el.dataset.id,action:'contacted',note:'تم التواصل'}),'سُجل التواصل');
-A.actClose=el=>liveForm('إغلاق طلب التفعيل',liveNote('ملاحظة','liveActNote'),()=>LIVE.run('activation:'+el.dataset.id,()=>liveApi('ops-update-activation-request',{id:el.dataset.id,action:'closed',note:val('liveActNote')}),'أُغلق طلب التفعيل'));
+A.actContact=el=>LIVE.run('activation:'+el.dataset.id,()=>liveApi('ops-update-activation-request',{id:el.dataset.id,action:'contacted',note:'تم التواصل'}),'سُجل التواصل',{button:el,refresh:['activation']});
+A.actClose=el=>liveForm('إغلاق طلب التفعيل',liveNote('ملاحظة','liveActNote'),()=>LIVE.run('activation:'+el.dataset.id,()=>liveApi('ops-update-activation-request',{id:el.dataset.id,action:'closed',note:val('liveActNote')}),'أُغلق طلب التفعيل',{refresh:['activation']}));
 A.actActivate=el=>{
   const a=ACTIVATIONS.find(x=>x.id===el.dataset.id);
   liveForm('تفعيل '+a.name,liveSelect('الباقة','livePlan',Object.values(PLANS).filter(p=>p.key!=='unknown').map(p=>[p.key,p.name]),a.plan)+liveField('بداية الاشتراك','liveStart',new Date().toISOString().slice(0,10),'date'),async()=>{
@@ -214,7 +236,7 @@ A.actActivate=el=>{
       const data=await liveApi('ops-activate-business',{id:a.id,plan_key:val('livePlan'),subscription_start:val('liveStart')});
       const c=data.credentials;if(!c?.code || !c?.pin)throw new Error('لم يُرجع الخادم بيانات الدخول؛ حدّث الطلب للتحقق من التفعيل');
       openModal(`<div class="m-h"><h3 class="h2">تم التفعيل</h3></div><div class="m-b"><p>احفظ البيانات قبل إغلاق النافذة؛ تُعرض مرة واحدة.</p>${liveField('رمز المنشأة','entityCode',c.code)}${liveField('الرقم السري','entityPin',c.pin)}</div><div class="m-f"><button class="btn btn-p" data-a="mClose">تم الحفظ</button></div>`);
-      await LIVE.refresh();rerender();
+      await LIVE.refresh(['activation','business']);rerender();
     }catch(e){toast(e.message,{info:true});}finally{LIVE.pending.delete('activate');}
   },'تفعيل الحساب');
 };
@@ -263,29 +285,24 @@ A.exportRequests=()=>downloadExcel(S.kind==='cases'?'طلبات التوكيل':
   excelCol('تاريخ الإغلاق (الرياض)','date'),excelCol('ملاحظة الإغلاق','text',45),
   ...(S.kind==='cases'?[excelCol('مرحلة القضية'),excelCol('الجلسة القادمة (الرياض)','date'),excelCol('عدد الجلسات','number',16)]:[]),
   excelCol('التفاصيل','text',60)
-],filtered(S.kind).map(r=>[r.id,r.created_at,r.customer,r.phone,svName(r),ST[r.status].l,r.price,PAY[r.payment].l,
+],filtered(S.kind).map(r=>[r.id,r.created_at,r.customer,r.phone,svName(r),ST[r.status].l,r.priced?r.price:null,PAY[r.payment].l,
   r.assigned_to?U(r.assigned_to).name:'غير مسند',SRC[r.source]||r.source,PRI[r.priority].l,r.updated_at,r.closed_at,r.close_note,
   ...(S.kind==='cases'?[r.stage,r.next_session,r.sessions]:[]),r.details]));
 A.exportActivity=()=>downloadExcel('سجل النشاط',[excelCol('الوقت (الرياض)','date'),excelCol('المستخدم'),excelCol('رقم الطلب','text',40),excelCol('النشاط','text',70)],
   LOG.filter(l=>S.logF==='all'||l.type===S.logF).map(l=>[l.at,U(l.by).name,l.request_id,l.text]));
 A.exportUsage=()=>downloadExcel('استهلاك المنشآت',[excelCol('المنشأة','text',35),excelCol('الباقة'),excelCol('الخدمة','text',35),excelCol('المستهلك','number',18)],
   ENTITIES.flatMap(e=>Object.entries(e.usage).map(([key,n])=>[e.name,PLANS[e.plan].name,BIZ_SERVICES[key]||key,n])));
-const panelWithAttachments=reqPanel;
-reqPanel=function(id){const panel=panelWithAttachments(id),r=REQ(id);const label='المرفقات';
-  const start=panel.body.indexOf('<div class="dsec"><h4>'+ic('file','width="15" height="15"')+label);
-  const end=panel.body.indexOf('<div class="dsec"><h4>'+ic('msg','width="15" height="15"'),start);
-  if(start>=0&&end>start)panel.body=panel.body.slice(0,start)+`<div class="dsec"><h4>المرفقات</h4>${r.attachments.map(f=>{
-    const url=typeof f==='string'?f:f.url || f.publicUrl || f.file_url || '';const name=typeof f==='string'?f:f.name || f.file_name || 'مرفق';
-    return /^https:\/\//i.test(url)?`<a class="li" target="_blank" rel="noopener noreferrer" href="${esc(url)}">${ic('file')}${esc(name)}</a>`:`<div class="li">${esc(name)} — رابط التنزيل غير متاح</div>`;
-  }).join('')||'<p class="muted">لا مرفقات</p>'}</div>`+panel.body.slice(end);
-  panel.foot+=`<button class="btn btn-s" data-a="changeService" data-id="${esc(id)}">${ic('shuffle')}تغيير نوع الطلب</button>`;
-  panel.foot+=`<button class="btn btn-s" data-a="payment" data-id="${esc(id)}">حالة الدفع</button>`;
-  if(canManage() || pendingDelete(id))panel.foot+=`<button class="btn btn-s btn-danger" data-a="reviewDelete" data-id="${esc(id)}">${deleteActionLabel(id)}</button>`;
-  return panel;
-};
+function requestActions(id,r){
+  let foot='';
+  if(canManage())foot+=`<button class="btn btn-s" data-a="changeService" data-id="${esc(id)}">${ic('shuffle')}تغيير نوع الطلب</button>`;
+  if(canManage() && (r.payment!=='pending_quote'||!isOpen(r)))foot+=`<button class="btn btn-s" data-a="quote" data-id="${esc(id)}">تعديل السعر</button>`;
+  if(canManage() && r.payment!=='pending_quote')foot+=`<button class="btn btn-s" data-a="payment"  data-id="${esc(id)}">حالة الدفع</button>`;
+  if(canManage() || pendingDelete(id))foot+=`<button class="btn btn-s btn-danger" data-a="reviewDelete" data-id="${esc(id)}">${deleteActionLabel(id)}</button>`;
+  return foot;
+}
 A.reviewDelete=el=>askDelete(REQ(el.dataset.id));
 
-A.payment=el=>{const id=el.dataset.id;liveForm('تحديث حالة الدفع',liveSelect('الحالة','livePayment',Object.entries(PAY).filter(([key])=>key!=='unknown').map(([key,v])=>[key,v.l]),REQ(id).payment),()=>LIVE.run('request:'+id,()=>{LIVE.store.requireUser(true);return LIVE.store.patchRequest(id,{payment_status:val('livePayment')},'payment','تحديث حالة الدفع');}));};
+A.payment=el=>{const id=el.dataset.id;liveForm('تحديث حالة الدفع',liveSelect('الحالة','livePayment',Object.entries(PAY).filter(([key])=>key!=='unknown'&&key!=='pending_quote').map(([key,v])=>[key,v.l]),REQ(id).payment),()=>LIVE.run('request:'+id,()=>{LIVE.store.requireUser(true);return LIVE.store.patchRequest(id,{payment_status:val('livePayment')},'payment','تحديث حالة الدفع');}));};
 // The snapshot API supports business reads and activation, but exposes no
 // contract for request mutation/quota accounting. Never fake these saves.
 HOOKS.push(root=>{

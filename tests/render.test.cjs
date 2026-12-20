@@ -1,17 +1,7 @@
 const {test}=require('node:test');const assert=require('node:assert/strict');const vm=require('node:vm');const fs=require('node:fs');const path=require('node:path');
-const files=['data','core','app','views','views2','views3','letters','lex','automatic-legal','live-store','live','excel','live-actions'];
+const files=['data','core','app','views','views2','views3','letters','live-store','live','excel','live-actions'];
 function context(){const c=vm.createContext({console,URL,URLSearchParams,Intl,Date,Set,Map,AbortController,Blob,setTimeout:()=>1,clearTimeout(){},setInterval:()=>1,clearInterval(){},localStorage:{getItem:()=>null,setItem(){}},document:{addEventListener(){},querySelector:()=>null,querySelectorAll:()=>[],documentElement:{dataset:{theme:'light'}}},window:{addEventListener(){}},location:{hash:''},navigator:{}});vm.runInContext(files.map(f=>fs.readFileSync(path.join(__dirname,'../araf-ops-src',f+'.js'),'utf8')).join('\n'),c);return c;}
 test('empty real database renders every view without mock rows',()=>{const c=context();vm.runInContext('rebuildMetrics()',c);assert.equal(vm.runInContext('REQUESTS.length+TEAM.length+ENTITIES.length+ACTIVATIONS.length+TICKETS.length',c),0);for(const name of ['home','requests','cases','team','activity','support','business','flow']){const html=vm.runInContext(`VIEWS.${name}()`,c);assert.equal(typeof html,'string');const bad=html.match(/.{0,60}(?:NaN|undefined|EMP-00|فهد المطيري).{0,60}/);assert.equal(bad?.[0],undefined,name+': '+bad?.[0]);}});
-test('automatic report UI exposes persisted states and escapes report text and request summaries',()=>{
- const c=context();vm.runInContext(`REQUESTS.push(mapRequest({id:'r',service_type:'consultation',details:'طلب',created_at:'2026-10-05'}));LEGAL.rows['req:r']={status:'processing'};`,c);
- assert.match(vm.runInContext("lexSection('req:r')",c),/جارٍ إعداد التقرير/);
- vm.runInContext(`LEGAL.rows['req:r']={status:'ready'};LEGAL.full['req:r']={text:'<img src=x onerror=x>',query:'<script>query</script>',completed_at:'2026-10-05',report:{sources:[{url:'javascript:alert(1)',title:'Unsafe'},{url:'https://laws.boe.gov.sa',title:'Source'}]}}`,c);
- const html=vm.runInContext("legalPanel('req:r').body",c);assert.match(html,/تقرير|للمراجعة/);assert.doesNotMatch(html,/<script>|<img|javascript:/);assert.match(html,/https:\/\/laws.boe.gov.sa/);
-});
-test('already queued requests are read without duplicate enrollment',async()=>{
- const c=context();c.calls=[];vm.runInContext(`LIVE.ready=true;LIVE.store={v2Rpc:async(name,payload)=>{calls.push({name,payload});return [{key:'req:r',status:'queued'}]}}`,c);
- await vm.runInContext("lexAuto('req:r')",c);assert.equal(c.calls.length,1);assert.equal(c.calls[0].name,'ops_v2_legal_status');assert.equal(vm.runInContext("LEGAL.rows['req:r'].status",c),'queued');
-});
 test('live mappings preserve actual case classification and supplied service name',()=>{const c=context();const r=vm.runInContext(`mapRequest({id:'r',service_type:'case_representation',service_name:'نزاع عمالي فعلي',customer_name:'العميل',status:'new',payment_status:'paid',created_at:'2026-09-22T09:00:00Z',notes:[]})`,c);assert.equal(r.kind,'cases');assert.equal(r.service_name,'نزاع عمالي فعلي');assert.equal(r.customer,'العميل');});
 test('nonempty request detail and lists render real values safely',()=>{const c=context();vm.runInContext(`TEAM.push(mapEmployee({id:'e',full_name:'Test',status:'active',created_at:'2026-01-01'}));ME='e';REQUESTS.push(mapRequest({id:'r',customer_name:'<img src=x onerror=alert(1)>',customer_phone:'0500',details:'Real details',service_type:'consultation',status:'new',payment_status:'paid',created_at:'2026-09-21',notes:[],attachments:[{name:'file.pdf',url:'https://example.com/file.pdf'}]}));rebuildMetrics()`,c);const html=vm.runInContext('reqTable(REQUESTS)+reqPanel("r").body+reqPanel("r").head',c);assert.match(html,/Real details/);assert.match(html,/https:\/\/example.com\/file.pdf/);assert.doesNotMatch(html,/<img src=x/);});
 test('business snapshot preserves cycle usage, real rows, and cancelled requests',()=>{const c=context();vm.runInContext(`applyBusiness({entities:[{id:'org1',name:'Actual Org',plan_key:'asas',subscription_status:'active',current_cycle_start:'2026-09-01',current_cycle_end:'2026-09-30'}],requests:[{id:'br1',entity_id:'org1',subject:'Actual Request',service_key:'consult',status:'cancelled',created_at:'2026-09-01'}],usage:[{entity_id:'org1',service_key:'consult',cycle_start:'2026-09-01',cycle_end:'2026-09-30',units:2},{entity_id:'org1',service_key:'consult',cycle_start:'2026-08-01',cycle_end:'2026-08-31',units:9}]});rebuildMetrics()`,c);assert.equal(vm.runInContext('ENTITIES[0].usage.consult',c),2);assert.match(vm.runInContext('VIEWS.business()',c),/Actual Request/);const html=vm.runInContext("S.bizTab='entities';VIEWS.business()",c);assert.match(html,/Actual Org/);assert.equal(/NaN|undefined/.test(html),false);});
@@ -50,67 +40,12 @@ test('failed save restores controls and leaves the request unchanged',async()=>{
  await vm.runInContext(`LIVE.run('request:r',async()=>{throw new Error('denied')},'saved',{button})`,c);
  assert.equal(c.button.disabled,false);assert.equal(vm.runInContext('REQ("r").status',c),'new');assert.deepEqual(c.toasts,['denied']);
 });
-test('assignment reuses verification begun in its modal; expired verification is refreshed',async()=>{
- const c=actionContext();c.verifies=0;c.saves=0;
- vm.runInContext(`LIVE.store.verify=async()=>{verifies++;return LIVE.store.user};LIVE.refresh=async()=>{};globalThis.verification=livePrepareVerification();`,c);
- await vm.runInContext(`LIVE.run('request:r',async()=>{saves++;return {data:{id:'r',status:'assigned'}}},'saved',{verification})`,c);
- assert.equal(c.verifies,1);assert.equal(c.saves,1);
- vm.runInContext('verification.startedAt=Date.now()-16000',c);
- await vm.runInContext(`LIVE.run('request:r',async()=>{saves++;return {data:{id:'r',status:'assigned'}}},'saved',{verification})`,c);
- assert.equal(c.verifies,2);assert.equal(c.saves,2);
-});
-test('failed verification and double clicks never dispatch duplicate assignment saves',async()=>{
- const c=actionContext();c.saves=0;
- vm.runInContext(`LIVE.store.verify=async()=>{throw new Error('expired session')};globalThis.verification=livePrepareVerification()`,c);
- await vm.runInContext(`LIVE.run('request:r',async()=>{saves++},'saved',{verification})`,c);
- assert.equal(c.saves,0);assert.deepEqual(c.toasts,['expired session']);
- let finish;c.pending=new Promise(resolve=>finish=resolve);vm.runInContext(`LIVE.store.verify=()=>pending;LIVE.refresh=async()=>{}`,c);
- const first=vm.runInContext(`LIVE.run('request:r',async()=>{saves++;return {data:{id:'r',status:'assigned'}}})`,c);
- await vm.runInContext(`LIVE.run('request:r',async()=>{saves++})`,c);assert.equal(c.saves,0);
- finish();await first;assert.equal(c.saves,1);
-});
 test('refresh started before a saved mutation cannot replace its confirmed row',async()=>{
  const c=actionContext();let finish;c.oldRows=new Promise(resolve=>finish=resolve);
  vm.runInContext(`LIVE.store={user:{id:'e1'},all:async()=>[],requests:()=>oldRows,messages:async()=>[]};liveApi=async()=>({entities:[],requests:[]});REQUESTS.push(mapRequest({id:'r',status:'new'}));`,c);
  const refreshing=vm.runInContext('LIVE.refresh()',c);
  vm.runInContext(`LIVE.requestVersion++;REQUESTS.splice(0,1,mapRequest({id:'r',status:'assigned',assigned_to:'e2'}));`,c);
  finish([{id:'r',status:'new'}]);await refreshing;assert.equal(vm.runInContext('REQ("r").status',c),'assigned');
-});
-
-test('unexamined requests automatically enqueue without a button; ready and failed jobs are not repeated',async()=>{
- const c=context();c.calls=[];
- vm.runInContext(`LIVE.ready=true;LIVE.store={v2Rpc:async(name,p)=>{calls.push({name,p});return name==='ops_v2_legal_status'?[{key:'req:old',status:'not_queued'},{key:'req:done',status:'ready'},{key:'req:failed',status:'failed'}]:{key:'req:old',status:'queued'}}}`,c);
- await vm.runInContext("legalRefresh(['req:old','req:done','req:failed'])",c);
- assert.equal(c.calls.filter(x=>x.name==='ops_v2_legal_retry').length,1);assert.equal(c.calls[1].p.p_request_id,'old');
- assert.equal(vm.runInContext("LEGAL.rows['req:old'].status",c),'queued');
- await vm.runInContext("legalRefresh(['req:old','req:done','req:failed'])",c);
- assert.equal(c.calls.filter(x=>x.name==='ops_v2_legal_retry').length,1);
- assert.doesNotMatch(vm.runInContext("lexSection('req:old')",c),/data-a="lexQueue"/);
- assert.match(vm.runInContext("lexSection('req:failed')",c),/إعادة المحاولة/);
-});
-test('automatic enrollment failure remains visible and is throttled, never reported as queued',async()=>{
- const c=context();c.count=0;vm.runInContext(`LEGAL.rows['biz:old']={status:'not_queued'};LIVE.store={v2Rpc:async()=>{count++;throw new Error('الفاحص متوقف مؤقتًا')}}`,c);
- await vm.runInContext("legalEnsureQueued(['biz:old'])",c);await vm.runInContext("legalEnsureQueued(['biz:old'])",c);
- assert.equal(c.count,1);assert.equal(vm.runInContext("LEGAL.rows['biz:old'].status",c),'not_queued');assert.match(vm.runInContext("lexSection('biz:old')",c),/الفاحص متوقف/);
-});
-
-test('queue wake uses the signed-in session, stays single-flight, and shows server setup errors',async()=>{
- const c=context();c.AbortSignal=AbortSignal;c.calls=[];let finish;c.pending=new Promise(resolve=>finish=resolve);
- vm.runInContext(`LIVE.ready=true;window.opsAuth={auth:{getSession:async()=>({data:{session:{access_token:'caller-token'}}})}};LEGAL.rows['req:r']={status:'queued'};fetch=async(url,options)=>{calls.push({url,options});return pending}`,c);
- const first=vm.runInContext('legalWake()',c);await new Promise(r=>setImmediate(r));await vm.runInContext('legalWake()',c);
- assert.equal(c.calls.length,1);assert.equal(c.calls[0].options.headers.Authorization,'Bearer caller-token');assert.equal(c.calls[0].options.body,'{}');
- finish({ok:false,json:async()=>({error:'تحقق من إعدادات الخادم'})});await first;
- assert.match(vm.runInContext("lexSection('req:r')",c),/تحقق من إعدادات الخادم/);
- await vm.runInContext('legalWake()',c);assert.equal(c.calls.length,1);
-});
-
-test('ready brief renders inside the request without an extra report button and escapes plain text',()=>{
- const c=context();vm.runInContext(`LEGAL.rows['req:r']={status:'ready',revision:2};LEGAL.full['req:r']={text:'فهم الطلب <script>bad</script>',report:{sources:[]}}`,c);
- const html=vm.runInContext("lexSection('req:r')",c);assert.match(html,/legal-inline/);assert.match(html,/فهم الطلب &lt;script&gt;/);assert.doesNotMatch(html,/data-a="lexOpenK"|<script>/);assert.match(html,/نسخ الموجز/);
-});
-test('revoked report access removes the inline cache on the next refresh',async()=>{
- const c=context();vm.runInContext(`LIVE.ready=true;LEGAL.rows['req:r']={status:'ready',revision:2};LEGAL.full['req:r']={text:'private report',revision:2,report:{sources:[]}};LIVE.store={v2Rpc:async()=>[]}`,c);
- await vm.runInContext("legalRefresh(['req:r'])",c);assert.equal(vm.runInContext("LEGAL.full['req:r']",c),undefined);assert.doesNotMatch(vm.runInContext("lexSection('req:r')",c),/private report/);
 });
 
 test('unrecognized pricing workflow states retain closure action and explicit terminal states do not',()=>{
@@ -217,7 +152,7 @@ test('saved English service titles are retained and subscriptions do not distort
 
 test('saved Arabic service names are not rewritten through catalog aliases',()=>{
  const c=context();assert.equal(vm.runInContext("mapRequest({service_type:'case_study',service_name:'دراسة قضية والتوكيل'}).service_name",c),'دراسة قضية والتوكيل');
- assert.equal(vm.runInContext("mapRequest({service_type:'case_study',service_name:''}).service_name",c),'دراسة قضية والتوكيل فيها');
+ assert.equal(vm.runInContext("mapRequest({service_type:'case_study',service_name:''}).service_name",c),'طلب دراسة قضية');
 });
 test('funnel uses the same total denominator with non-nested historical records and exact drilldown',()=>{
  const c=context();vm.runInContext(`REQUESTS.push(...[
@@ -254,4 +189,68 @@ test('Excel export uses visible filtered requests and exports typed operational 
  assert.equal(c.exported.rows[0][6],120.5);assert.equal(c.exported.columns[1].type,'date');assert.equal(c.exported.columns[6].type,'money');
  vm.runInContext(`LOG.push(mapActivity({id:'l',request_id:'visible',action_type:'closed',description:'Closed'}));S.logF='closed';A.exportActivity()`,c);
  assert.equal(c.exported.rows[0][2],'visible');
+});
+
+const approved=[["استشارة قانونية",200],["طلب دراسة قضية",400],["مراجعة عقد",300],["صياغة عقد",700],["خدمات ناجز",300],["إعداد مذكرة قانونية",500],["صياغة خطاب رسمي",400],["الاعتراض على مخالفة حكومية",500],["تجهيز صحيفة دعوى",600],["حضور جلسة قضائية نيابة عن العميل",300],["تقديم طلب تنفيذ عبر ناجز",300],["قضية نفقة",3800],["قضية حضانة",3800],["قضية زيارة أبناء",3800],["قضية عمالية",4000],["مطالبة مالية حتى 100 ألف",4000],["طلب خلع",3800],["قضية فسخ نكاح",4000],["مطالبة بأضرار مركبة",4000]];
+for(const [i,[name,price]] of approved.entries()){
+ test('approved classification, price and archive — '+name,()=>{
+   const c=context();c.name=name;c.price=price;
+   const item=vm.runInContext('CATALOG.find(x=>x.name===name)',c);
+   assert.equal(item.price,price);
+   c.item=item;
+   const row=vm.runInContext(`(()=>{const x=catalogSelection(item.key,'',String(price));
+     return mapRequest({id:'r',service_type:x.type,service_name:x.name,price:x.price,payment_status:x.payment,ops_channel:'linkedin'})})()`,c);
+   assert.equal(row.kind,i<11?'direct':'cases');assert.equal(row.service,item.key);
+   assert.equal(row.source,'linkedin');assert.equal(row.service_name,name);assert.equal(row.price,price);
+   assert.equal(row.payment,'manual_pending');
+ });
+}
+test('manual choices distinguish zero, missing price and invalid amount',()=>{
+ const c=context();assert.equal(vm.runInContext('CATALOG.length',c),21);
+ for(const key of ['custom_case','custom_service']){
+   c.key=key;
+   assert.equal(vm.runInContext("catalogSelection(key,'عنوان','').payment",c),'pending_quote');
+   assert.equal(vm.runInContext("catalogSelection(key,'عنوان','0').payment",c),'manual_pending');
+   assert.equal(vm.runInContext("catalogSelection(key,'عنوان','11.75').price",c),11.75);
+   assert.throws(()=>vm.runInContext("catalogSelection(key,'','0')",c));
+   assert.throws(()=>vm.runInContext("catalogSelection(key,'عنوان','','paid')",c));
+ }
+ for(const price of ['','1e4','-1','1.234','NaN']){c.price=price;assert.throws(()=>vm.runInContext("catalogSelection('consultation','',price)",c));}
+ assert.throws(()=>vm.runInContext("catalogSelection('tahaqaq_full','','100')",c));
+ assert.equal(vm.runInContext("mapRequest({service_type:'tahaqaq_full',price:299}).price",c),299);
+});
+test('source filters, service reports and Excel include the same external order',()=>{
+ const c=context();vm.runInContext(`REQUESTS.push(mapRequest({id:'x',ops_channel:'instagram',source:'cases',service_type:'case_representation',service_name:'قضية حضانة',price:0,payment_status:'manual_pending',status:'done'}));
+ S.kind='cases';S.f={source:'instagram',service:'custody_case'};S.q='إنستغرام';downloadExcel=(name,cols,rows)=>globalThis.exported=rows;A.exportRequests();`,c);
+ assert.equal(c.exported[0][9],'إنستغرام');assert.equal(c.exported[0][6],0);
+ assert.equal(vm.runInContext("serviceGroups()[0].name",c),'قضية حضانة');
+ assert.doesNotMatch(vm.runInContext('caseTable(REQUESTS)',c),/بانتظار التسعير/);
+ assert.equal(vm.runInContext("intakeSource({source:'external_direct',details:'طلب خارجي — المصدر: اتصال'})",c),'call');
+});
+test('one confirmed external creation despite repeated dispatch, no global refresh or second verification',async()=>{
+ const c=actionContext();c.fields={qName:'Test',qPhone:'0501234567',qSrc:'call',qSv:'labor_case',qPrice:'4100',qDet:'Test'};
+ let finish;c.waiting=new Promise(resolve=>finish=resolve);c.calls=[];
+ vm.runInContext(`document.querySelector=s=>s.startsWith('#q')?{value:fields[s.slice(1)]}:null;LIVE.store={user:{id:ME,role:'admin'},rows:{},requireUser(){},insert:async(t,row)=>{calls.push(row);await waiting;return {...row,id:'n',created_at:'2026-12-20'}},deferredAudit:async()=>''};
+ go=key=>globalThis.route=key;LIVE.refresh=()=>{throw Error('global reload')};globalThis.b={dataset:{k:'case',nonce:'nonce'},setAttribute(){},removeAttribute(){}}`,c);
+ const p=vm.runInContext('Promise.all([A.qaSave(b),A.qaSave(b)])',c);assert.equal(c.calls.length,1);finish();await p;
+ assert.equal(c.route,'cases');assert.equal(c.calls[0].ops_nonce,'nonce');assert.equal(c.calls[0].price,4100);
+ assert.equal(c.calls[0].source,'cases');assert.equal(c.calls[0].ops_channel,'call');assert.equal(c.calls[0].payment_status,'manual_pending');
+ assert.equal(vm.runInContext("REQ('n').service",c),'labor_case');
+});
+test('inactive identity fails before dispatch and uncertain writes are never replayed',async()=>{
+ const c=actionContext();c.count=0;
+ await vm.runInContext("LIVE.store.user.id='other';LIVE.run('request:r',async()=>count++)",c);
+ assert.equal(c.count,0);
+ await vm.runInContext("LIVE.store.user.id=ME;LIVE.run('request:r',async()=>{count++;throw Error('network')})",c);
+ assert.equal(c.count,1);assert.equal(c.toasts.at(-1),'network');
+});
+test('request and deletion share an in-flight lock, local metrics exclude deleted rows',async()=>{
+ const c=actionContext();let finish;c.waiting=new Promise(resolve=>finish=resolve);c.count=0;
+ vm.runInContext("REQUESTS.push(mapRequest({id:'x',price:420,status:'new'}));rebuildMetrics()",c);
+ const p=vm.runInContext("LIVE.run('request:x',()=>waiting)",c);
+ await vm.runInContext("LIVE.run('delete:x',async()=>count++)",c);assert.equal(c.count,0);
+ finish({data:{id:'x',price:420,status:'done',closed_at:new Date()}});await p;
+ assert.equal(vm.runInContext("earned('direct')",c),420);
+ vm.runInContext("replaceRows(REQUESTS,[]);rebuildMetrics()",c);
+ assert.equal(vm.runInContext("earned('direct')+NOTIFS.length",c),0);
 });

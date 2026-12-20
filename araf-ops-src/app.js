@@ -82,7 +82,6 @@ function shell() {
         <div class="crumbs" id="crumbs"></div>
         <button class="searchbtn" data-a="cmd">${ic('search')}<span>ابحث برقم الطلب أو اسم العميل، أو نفّذ أمرًا</span><span class="kbd">Ctrl K</span></button>
         <div class="today-chip"><b>${wd(TODAY)}، ${dm(TODAY)}</b><span>${hijri(TODAY)}</span></div>
-        <button class="icon-btn lex-top" id="lexTop" data-a="lexPanel" data-tip="الفاحص القانوني">${ic('shieldCheck')}<span class="dot" style="display:none;background:var(--navy)"></span></button>
         <button class="icon-btn" data-a="inbox" data-tip="المراسلات">${ic('mail')}<span class="dot" id="mailDot"></span></button>
         <button class="icon-btn theme-btn" data-a="theme" data-tip="الوضع الليلي / النهاري" id="themeBtn">${ic('moon')}</button>
         <button class="icon-btn" data-a="notifs" data-tip="الإشعارات">${ic('bell')}<span class="dot" id="bellDot">${unread}</span></button>
@@ -192,15 +191,13 @@ function attention() {
 
   const unassigned = REQUESTS.filter((r) => !r.assigned_to && isOpen(r)).sort((a, b) => a.created_at - b.created_at);
   const over = unassigned.filter((r) => hoursSince(r.created_at) > SLA.assign);
-  if (over.length) L.push({ id: 'x1', sev: 'crit', ic: 'alert', t: `${over.length === 1 ? 'طلب واحد تجاوز' : over.length + ' طلبات تجاوزت'} مهلة الإسناد (${SLA.assign} ساعات)`, m: `الأقدم: ${over[0].customer} — ${esc(svName(over[0]))} منذ ${Math.round(hoursSince(over[0].created_at))} ساعة`, acts: [['توزيع تلقائي', 'autoAll', '', 'p'], ['عرضها', 'goFilter', 'unassigned']] });
+  if (over.length) L.push({ id: 'x1', sev: 'crit', ic: 'alert', t: `${over.length === 1 ? 'طلب واحد تجاوز' : over.length + ' طلبات تجاوزت'} مهلة الإسناد (${SLA.assign} ساعات)`, m: `الأقدم: ${over[0].customer} — ${svName(over[0])} منذ ${Math.round(hoursSince(over[0].created_at))} ساعة`, acts: [['توزيع تلقائي', 'autoAll', '', 'p'], ['عرضها', 'goFilter', 'unassigned']] });
   const noContact = REQUESTS.filter((r) => isOpen(r) && r.assigned_to && !r.contacted_at && hoursSince(r.assigned_at || r.created_at) > SLA.contact);
-  if (noContact.length) L.push({ id: 'x2', sev: 'crit', ic: 'phone', t: `${noContact.length} طلبات مسندة دون تواصل مع العميل خلال ${esc(SLA.contact)} ساعة`, m: noContact.slice(0, 2).map((r) => `${r.id.slice(-4)} لدى ${esc(U(r.assigned_to).short)}`).join('، '), acts: [['فتح الأقدم', 'openReq', noContact[0].id, 'p'], ['تذكير المسؤولين', 'remindTeam', '']] });
+  if (noContact.length) L.push({ id: 'x2', sev: 'crit', ic: 'phone', t: `${noContact.length} طلبات مسندة دون تواصل مع العميل خلال ${esc(SLA.contact)} ساعة`, m: noContact.slice(0, 2).map((r) => `${r.id.slice(-4)} لدى ${U(r.assigned_to).short}`).join('، '), acts: [['فتح الأقدم', 'openReq', noContact[0].id, 'p'], ['تذكير المسؤولين', 'remindTeam', '']] });
   const stuck = REQUESTS.filter((r) => r.status === 'waiting' && hoursSince(r.updated_at) > 96);
   if (stuck.length) L.push({ id: 'x3', sev: 'high', ic: 'clock', t: `${stuck.length} طلبات متوقفة بانتظار مستندات العميل منذ أكثر من 4 أيام`, m: stuck.map((r) => r.customer).join('، '), acts: [['تذكير العملاء', 'remindClients', '', 'p'], ['فتح الأقدم', 'openReq', stuck[0].id]] });
   const quote = REQUESTS.filter((r) => r.payment === 'pending_quote' && isOpen(r));
-  if (quote.length) L.push({ id: 'x4', sev: 'high', ic: 'receipt', t: `${quote.length} طلبات توكيل بانتظار التسعير`, m: 'لا يبدأ العمل قبل إرسال عرض الأتعاب واعتماده', acts: [['تسعير الأول', 'quote', quote[0].id, 'p'], ['عرض التوكيل', 'nav', 'cases']] });
-  const hi = REQUESTS.filter((r) => isOpen(r) && REPORTS['req:' + r.id]?.data.risk === 'مرتفع');
-  if (hi.length) L.push({ id: 'x9', sev: 'high', ic: 'shieldCheck', t: `الفاحص القانوني: ${hi.length === 1 ? 'طلب واحد بمخاطر مرتفعة' : hi.length + ' طلبات بمخاطر مرتفعة'}`, m: hi.slice(0, 2).map((r) => `${esc(r.customer)} — ${REPORTS['req:' + r.id].data.area}`).join('، '), acts: [['التقرير', 'lexOpenK', 'req:' + hi[0].id, 'p'], ['الطلب', 'openReq', hi[0].id]] });
+  if (quote.length) L.push({ id: 'x4', sev: 'high', ic: 'receipt', t: `${quote.length} طلبات بانتظار التسعير`, m: 'لا يبدأ العمل قبل إرسال عرض الأتعاب واعتماده', acts: [['تسعير الأول', 'quote', quote[0].id, 'p'], ['عرض القسم', 'nav', quote[0].kind==='cases'?'cases':'requests']] });
   const act = ACTIVATIONS.filter((a) => a.status === 'new');
   if (act.length) L.push({ id: 'x5', sev: 'med', ic: 'building', t: `${act.length === 1 ? 'طلب تفعيل منشأة جديد' : act.length + ' طلبات تفعيل منشآت جديدة'}`, m: act.map((a) => a.name).join('، '), acts: [['فتح التفعيل', 'goAct', '', 'p']] });
   const tk = TICKETS.filter((t) => t.status === 'open');
@@ -225,7 +222,7 @@ VIEWS.home = () => {
   <section class="hello" style="grid-template-columns:1fr auto;align-items:center">
     <div class="hello-id"><div class="hello-emb"><span class="emb shine" role="img" aria-label="شعار أعراف"></span><i class="orbit"></i></div>
       <div><h1 class="h-disp">${greet}، ${esc(U(ME).short)}</h1>
-      <p class="line">وصل اليوم <b>${todayIn} طلبات</b>، و<b>${unassigned}</b> منها بلا مسؤول${lateN ? `، و<b style="color:var(--red)">${lateN}</b> تجاوز مهلته الداخلية` : ''}. أغلق الفريق ${doneToday} طلبات حتى الآن.</p><div id="lexLive">${lexLive()}</div></div></div>
+      <p class="line">وصل اليوم <b>${todayIn} طلبات</b>، و<b>${unassigned}</b> منها بلا مسؤول${lateN ? `، و<b style="color:var(--red)">${lateN}</b> تجاوز مهلته الداخلية` : ''}. أغلق الفريق ${doneToday} طلبات حتى الآن.</p></div></div>
     <div class="row gap8"><button class="btn btn-s" data-a="tour">${ic('sparkle')}جولة سريعة</button><button class="btn btn-p" data-a="brief">${ic('sun')}موجز التشغيل</button></div>
   </section>
 
@@ -539,7 +536,7 @@ HOOKS.push((root) => {
     const tick = () => { const ms = Math.abs(at - nowDate()); const s = Math.floor(ms / 1000);
       const p = [[Math.floor(s / 86400), 'يوم'], [Math.floor((s % 86400) / 3600), 'ساعة'], [Math.floor((s % 3600) / 60), 'دقيقة'], [s % 60, 'ثانية']];
       hero.innerHTML = p.map(([v, l]) => `<div><b style="${over ? 'color:#F0A08C' : ''}">${String(v).padStart(2, '0')}</b><span>${l}</span></div>`).join(''); };
-    tick(); timers.push(setInterval(tick, 1000));
+    tick(); if(!document.hidden)timers.push(setInterval(tick, 1000));
   }
   // ربط القُمع بالتقرير
   $$('.fn-band', root).forEach((b) => {
