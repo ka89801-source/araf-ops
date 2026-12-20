@@ -73,17 +73,17 @@ A.openBiz = (el) => {
   const b = BIZ_REQUESTS.find((x) => x.id === el.dataset.id); const e = ENT(b.entity); const q = quotaState(e, b.service);
   openDrawer(() => ({ head: `<div class="row gap8" style="margin-bottom:6px"><span class="ltr num badge b-ghost">${esc(b.no)}</span><span class="badge ${BIZ_ST[b.status].b}">${BIZ_ST[b.status].l}</span>${b.quota_type === 'extra' ? '<span class="badge b-gold">خارج الحصة</span>' : '<span class="badge b-green">ضمن الباقة</span>'}</div>
     <h2 class="h2" style="font-weight:600">${esc(b.subject)}</h2><div class="muted" style="font-size:13px">${esc(e.name)} — ${esc(BIZ_SERVICES[b.service])}</div>`,
-    body: `<div class="note" style="margin-bottom:16px"><p style="font-size:13.5px">${esc(b.details)}</p></div>${lexSection('biz:' + b.id)}
+    body: `<div class="note" style="margin-bottom:16px"><p style="font-size:13.5px">${esc(b.details)}</p></div>
     <div class="dsec" style="margin-top:0"><h4>أثر الطلب على الحصة</h4>
       <div class="sunk pad row gap16">${ring(q.pct, 86, 8, q.c, 'var(--sunk-2)', `<b style="font-size:16px">${q.free ? '∞' : q.pct + '%'}</b>`)}
       <div style="font-size:13px;line-height:1.8"><div><b>${esc(BIZ_SERVICES[b.service])}</b></div><div class="muted">المستهلك هذه الدورة: ${q.l}</div>
       <div style="margin-top:4px">${b.counted ? '<span class="badge b-green">خُصمت وحدة من الحصة</span>' : q.full || b.quota_type === 'extra' ? '<span class="badge b-red">تجاوز الحصة — يحتاج تسعيرًا</span>' : '<span class="badge b-amber">لم تُخصم بعد</span>'}</div></div></div></div>
-    <div class="dsec"><h4>البيانات</h4><dl class="kv"><dt>المنشأة</dt><dd>${esc(e.name)} (${PLANS[e.plan].name})</dd><dt>المسؤول</dt><dd>${b.assigned_to ? U(b.assigned_to).name : 'بلا مسؤول'}</dd><dt>وصل</dt><dd>${dmy(b.created_at)} — ${hm(b.created_at)}</dd><dt>الأولوية</dt><dd>${PRI[b.priority].l}</dd></dl></div>
+    <div class="dsec"><h4>البيانات</h4><dl class="kv"><dt>المنشأة</dt><dd>${esc(e.name)} (${PLANS[e.plan].name})</dd><dt>المسؤول</dt><dd>${b.assigned_to ? esc(U(b.assigned_to).name) : 'بلا مسؤول'}</dd><dt>وصل</dt><dd>${dmy(b.created_at)} — ${hm(b.created_at)}</dd><dt>الأولوية</dt><dd>${PRI[b.priority].l}</dd></dl></div>
     ${b.internal_note ? `<div class="dsec"><h4>ملاحظة داخلية</h4><div class="note pin"><p style="font-size:13px">${esc(b.internal_note)}</p></div></div>` : ''}
     <div class="dsec"><h4>ملاحظة تظهر للمنشأة</h4><textarea class="inp" id="bizNote" readonly placeholder="تُعرض في حساب المنشأة عند متابعتها للطلب…">${esc(b.client_note)}</textarea></div>`,
     foot: `${!b.assigned_to ? `<button class="btn btn-p" disabled title="حفظ الإسناد غير متاح عبر الربط الحالي" data-a="bizAssign" data-id="${esc(b.id)}">${ic('user')}إسناد</button>` : `<button class="btn btn-p" disabled title="حفظ حالة طلب المنشأة غير متاح عبر الربط الحالي" data-a="bizStatus" data-id="${esc(b.id)}">${ic('refresh')}تغيير الحالة</button>`}
       ${b.quota_type === 'extra' ? `<button class="btn btn-g" data-a="stub" data-m="أُرسل عرض السعر للمنشأة">${ic('receipt')}تسعير إضافي</button>` : ''}
-      <button class="btn btn-s" disabled title="حفظ تعديلات طلبات المنشآت غير متاح عبر الربط الحالي" data-a="saveBizNote" data-id="${esc(b.id)}" style="margin-inline-start:auto">حفظ الملاحظة</button>` }), { wide: true }); lexAuto('biz:' + b.id);
+      <button class="btn btn-s" disabled title="حفظ تعديلات طلبات المنشآت غير متاح عبر الربط الحالي" data-a="saveBizNote" data-id="${esc(b.id)}" style="margin-inline-start:auto">حفظ الملاحظة</button>` }), { wide: true });
 };
 
 /* ==========================================================
@@ -106,7 +106,7 @@ VIEWS.team = () => {
       ${TEAM.filter((t) => t.status === 'active').map((u) => { const o = empOpen(u.id); return `<div class="stack-row"><span class="row gap6">${av(u.id, 'sm')}${esc(u.short)}</span><div class="stack">${OPEN_ST.map((s, i) => { const n = o.filter((r) => r.status === s).length; return n ? `<div style="flex:${n};background:${ST[s].c};animation-delay:${i * 40}ms" data-tip="${ST[s].l}: ${n}"></div>` : ''; }).join('')}<div style="flex:${Math.max(0, 8 - o.length)};background:transparent"></div></div><b class="num">${o.length}</b></div>`; }).join('')}
       <div class="legend" style="margin-top:10px">${OPEN_ST.map((s) => `<span><i style="--c:${ST[s].c}"></i>${ST[s].l}</span>`).join('')}</div></section>
     <section class="s5"><div class="sunk pad"><div class="sec-t" style="margin-bottom:6px">${ic('bulb', 'width="16" height="16"')}ملاحظة توزيع</div>
-      <p style="font-size:13.5px;line-height:1.8">${(() => { const s = TEAM.filter((t) => t.status === 'active').map((t) => ({ t, l: load(t.id) })).sort((a, b) => b.l - a.l); if (!s.length) return 'لا أعضاء نشطين'; return `<b>${s[0].t.name}</b> يحمل ${empOpen(s[0].t.id).length} طلبات مفتوحة مقابل ${empOpen(s[s.length - 1].t.id).length} لدى <b>${s[s.length - 1].t.name}</b>. نقل طلبين عاديين يوازن الفريق دون تغيير المسؤولية عن الطلبات الحساسة.`; })()}</p>
+      <p style="font-size:13.5px;line-height:1.8">${(() => { const s = TEAM.filter((t) => t.status === 'active').map((t) => ({ t, l: load(t.id) })).sort((a, b) => b.l - a.l); if (!s.length) return 'لا أعضاء نشطين'; return `<b>${esc(s[0].t.name)}</b> يحمل ${empOpen(s[0].t.id).length} طلبات مفتوحة مقابل ${empOpen(s[s.length - 1].t.id).length} لدى <b>${esc(s[s.length - 1].t.name)}</b>. نقل طلبين عاديين يوازن الفريق دون تغيير المسؤولية عن الطلبات الحساسة.`; })()}</p>
       <button class="btn btn-sm btn-p" style="margin-top:12px" data-a="rebalance">${ic('shuffle')}اقتراح إعادة توزيع</button></div></section></div>`;
 };
 function openMember(id) {
@@ -149,22 +149,45 @@ VIEWS.support = () => {
 function openTicket(id) {
   const t = TICKETS.find((x) => x.id === id);
   openDrawer(() => ({ head: `<div class="row gap8" style="margin-bottom:6px"><span class="ltr num badge b-ghost">${esc(t.id)}</span><span class="badge ${TK_ST[t.status].b}">${TK_ST[t.status].l}</span><span class="badge b-ghost">${esc(t.channel)}</span></div><h2 class="h2" style="font-weight:600">${esc(t.subject)}</h2><div class="muted" style="font-size:13px">${esc(t.customer)} — ${ago(t.at)}</div>`,
-    body: `<div class="note" style="margin-bottom:16px"><p style="font-size:13.5px">${esc(t.body)}</p></div>${lexSection('tk:' + t.id)}
+    body: `<div class="note" style="margin-bottom:16px"><p style="font-size:13.5px">${esc(t.body)}</p></div>
     <dl class="kv"><dt>العميل</dt><dd>${esc(t.customer)}</dd><dt>الجوال</dt><dd class="ltr num">${esc(t.phone)}</dd><dt>القناة</dt><dd>${esc(t.channel)}</dd><dt>وصلت</dt><dd>${dmy(t.at)} — ${hm(t.at)}</dd></dl>
     <div class="dsec"><h4>محتوى الرد (لا يُرسل تلقائيًا)</h4><textarea class="inp" placeholder="اكتب ردًا يُرسل للعميل عبر ${esc(t.channel)}…" style="min-height:90px"></textarea></div>
     <div class="ops-note" style="margin-top:16px">${ic('bulb', 'width="14" height="14"')}<span>إن كانت التذكرة تحتاج عملًا قانونيًا مدفوعًا، حوّلها إلى طلب خدمة ليدخل في مسار الإسناد والمتابعة والفوترة.</span></div>`,
-    foot: `${t.status === 'open' ? `<button class="btn btn-p" data-a="convert" data-id="${esc(t.id)}">${ic('shuffle')}تحويل إلى طلب</button><button class="btn btn-s" data-a="tkClose" data-id="${esc(t.id)}">${ic('check')}إغلاق التذكرة</button>` : `<span class="badge ${TK_ST[t.status].b}">${TK_ST[t.status].l}</span>`}<button class="btn btn-q" data-a="stub" data-m="سيُفتح واتساب برقم العميل" style="margin-inline-start:auto">${ic('phone')}اتصال</button>` }), { wide: true }); lexAuto('tk:' + id);
+    foot: `${t.status === 'open' ? `<button class="btn btn-p" data-a="convert" data-id="${esc(t.id)}">${ic('shuffle')}تحويل إلى طلب</button><button class="btn btn-s" data-a="tkClose" data-id="${esc(t.id)}">${ic('check')}إغلاق التذكرة</button>` : `<span class="badge ${TK_ST[t.status].b}">${TK_ST[t.status].l}</span>`}<button class="btn btn-q" data-a="stub" data-m="سيُفتح واتساب برقم العميل" style="margin-inline-start:auto">${ic('phone')}اتصال</button>` }), { wide: true });
 }
 A.openTicket = (el) => openTicket(el.dataset.id || el.dataset.v);
+function catalogOptions(list) {
+  return list.map(s=>`<option value="${s.key}">${esc(s.name)} — ${s.price===null?'تسعير يدوي':fmt(s.price)+' ر.س'}</option>`).join('');
+}
+function catalogFields(prefix,list) {
+  return `<div class="field full"><label>التصنيف</label><select class="inp" id="${prefix}Sv">${catalogOptions(list)}</select></div>
+    <div class="field full" style="display:none"><label>اسم الخدمة أو القضية</label><input class="inp" id="${prefix}Custom" maxlength="120"></div>
+    <div class="field"><label>السعر بالريال</label><input class="inp num" id="${prefix}Price" inputmode="decimal" placeholder="اتركه فارغًا للتسعير لاحقًا"></div>`;
+}
+function bindCatalog(prefix) {
+  const sv=$('#'+prefix+'Sv'),price=$('#'+prefix+'Price'),name=$('#'+prefix+'Custom'),pay=$('#'+prefix+'Pay');
+  function payment(){
+    if(!pay)return;
+    if(!price.value.trim())pay.value='pending_quote';
+    else if(pay.value==='pending_quote')pay.value='manual_pending';
+    pay.disabled=!price.value.trim();
+  }
+  sv.onchange=()=>{
+    const item=SV(sv.value);
+    name.parentElement.style.display=item.price===null?'':'none';
+    name.value='';price.value=item.price??'';payment();
+  };
+  price.oninput=payment;
+  sv.onchange();
+}
 A.convert = (el) => {
   const t = TICKETS.find((x) => x.id === el.dataset.id);
   openModal(`<div class="m-h"><div class="grow"><h3 class="h2" style="font-weight:600">تحويل التذكرة إلى طلب</h3><div class="muted" style="font-size:13px">${esc(t.customer)} — ${esc(t.phone)}</div></div><button class="icon-btn" data-a="mClose">${ic('x')}</button></div>
   <div class="m-b"><div class="note" style="margin-bottom:16px"><p style="font-size:13px">${esc(t.body)}</p></div>
-  <div class="form-grid"><div class="field full"><label>تصنيف الخدمة</label><select class="inp" id="cvSv">${SERVICES.map((s) => `<option value="${s.key}">${esc(s.name)} — ${fmt(s.price)} ر.س</option>`).join('')}</select></div>
-  <div class="field"><label>السعر</label><input class="inp num" id="cvPrice" value="100"></div>
-  <div class="field"><label>حالة الدفع</label><select class="inp" id="cvPay"><option value="pending">بانتظار التحقق</option><option value="manual_pending">بانتظار الدفع</option><option value="paid">مدفوع</option></select></div></div></div>
+  <div class="form-grid">${catalogFields('cv',CATALOG)}
+  <div class="field"><label>حالة الدفع</label><select class="inp" id="cvPay"><option value="pending">بانتظار التحقق</option><option value="manual_pending">بانتظار الدفع</option><option value="paid">مدفوع</option><option value="pending_quote" disabled>بانتظار التسعير</option></select></div></div></div>
   <div class="m-f"><button class="btn btn-q" data-a="mClose">إلغاء</button><button class="btn btn-p" data-a="doConvert" data-id="${esc(t.id)}">تحويل إلى طلب</button></div>`, 'lg');
-  setTimeout(() => { const sv = $('#cvSv'); sv.onchange = () => { $('#cvPrice').value = SV(sv.value).price; }; }, 30);
+  bindCatalog('cv');
   // Persistence callback is supplied by live-actions.js.
 };
 
@@ -188,7 +211,6 @@ A.ntab = (el) => { ntab = el.dataset.v; refreshDrawer(); };
 A.readAll = () => { NOTIFS.forEach((n) => (n.unread = false)); refreshNotifs(); toast('عُلّمت كل الإشعارات كمقروءة'); };
 A.nAct = (el) => {
   const [k, v] = el.dataset.v.split(':'); const n = NOTIFS.find((x) => x.id === el.dataset.nid); n.unread = false; paintNav();
-  if (k === 'approve') { n.done = 'اعتُمد'; refreshNotifs(); return toast('اعتُمدت المذكرة وأُبلغت سارة'); }
   closeDrawer();
   if (k === 'req') openReq(v);
   if (k === 'ticket') openTicket(v);
@@ -232,7 +254,7 @@ function cmdSearch(qq) {
     ].filter(Boolean)]);
     G.push(['أوامر', CMDS.slice(0, 5).map(([t, i, f]) => ({ t, ic: i, f }))]);
   } else {
-    const rs = REQUESTS.filter((r) => m(r.id + ' ' + r.customer + ' ' + r.phone + ' ' + svName(r) + ' ' + r.details)).slice(0, 6).map((r) => ({ t: `${esc(r.customer)} — ${esc(svName(r))}`, m: `${esc(r.id)} — ${ST[r.status].l}${r.assigned_to ? ' — ' + U(r.assigned_to).short : ' — بلا مسؤول'}`, ic: r.kind === 'cases' ? 'gavel' : 'file', f: () => openReq(r.id) }));
+    const rs = REQUESTS.filter((r) => m(r.id + ' ' + r.customer + ' ' + r.phone + ' ' + svName(r) + ' ' + (SRC[r.source]||'') + ' ' + r.details)).slice(0, 6).map((r) => ({ t: `${esc(r.customer)} — ${esc(svName(r))}`, m: `${esc(r.id)} — ${ST[r.status].l}${r.assigned_to ? ' — ' + U(r.assigned_to).short : ' — بلا مسؤول'}`, ic: r.kind === 'cases' ? 'gavel' : 'file', f: () => openReq(r.id) }));
     const es = ENTITIES.filter((e) => m(e.name + ' ' + e.code + ' ' + e.contact)).slice(0, 4).map((e) => ({ t: e.name, m: `${PLANS[e.plan].name} — ${esc(e.code)}`, ic: 'building', f: () => { S.bizTab = 'entities'; go('business'); setTimeout(() => A.openEnt({ dataset: { id: e.id } }), 220); } }));
     const ts = TEAM.filter((t) => m(t.name + ' ' + t.role)).slice(0, 3).map((t) => ({ t: t.name, m: `${t.role} — ${empOpen(t.id).length} طلبات مفتوحة`, ic: 'user', f: () => openMember(t.id) }));
     const tk = TICKETS.filter((t) => m(t.subject + ' ' + t.customer + ' ' + t.body)).slice(0, 3).map((t) => ({ t: t.subject, m: `${esc(t.id)} — ${esc(t.customer)}`, ic: 'msg', f: () => openTicket(t.id) }));
@@ -262,20 +284,20 @@ A.quick = (el) => { closeFab(); if (el.dataset.k === 'letter') return composeLet
 const teamOpts = (sel = ME) => TEAM.filter((t) => t.status === 'active').map((t) => `<option value="${esc(t.id)}" ${t.id === sel ? 'selected' : ''}>${esc(t.name)}</option>`).join('');
 function quickAdd(kind, ds = {}) {
   closeDrawer();
-  const svOpts = (list) => list.map((s) => `<option value="${s.key}">${esc(s.name)} — ${fmt(s.price)} ر.س</option>`).join('');
+  if(['case','ext'].includes(kind) && !canManage())return toast('إضافة طلب بسعر متاحة للإدارة',{info:true});
+  const source=`<div class="field"><label>مصدر الطلب</label><select class="inp" id="qSrc">${EXT_SRC.map(s=>`<option value="${s}">${SRC[s]}</option>`).join('')}</select></div>`;
   const F = {
     ext: ['إضافة طلب خارجي', `<div class="field"><label>مكان الأرشفة</label><select class="inp" id="qKind"><option value="direct" ${ds.kind === 'cases' ? '' : 'selected'}>الخدمات المباشرة</option><option value="cases" ${ds.kind === 'cases' ? 'selected' : ''}>طلبات التوكيل</option></select></div>
-      <div class="field"><label>مصدر الطلب</label><select class="inp" id="qSrc">${EXT_SRC.map((s) => `<option value="${s}">${SRC[s]}</option>`).join('')}</select></div>
+      ${source}
       <div class="field"><label>اسم العميل</label><input class="inp" id="qName" autofocus placeholder="اكتب اسم العميل أو المنشأة"></div>
       <div class="field"><label>رقم الجوال</label><input class="inp ltr num" id="qPhone" dir="ltr" style="text-align:left" placeholder="05XXXXXXXX"></div>
-      <div class="field"><label>التصنيف</label><select class="inp" id="qSv">${svOpts(ds.kind === 'cases' ? CASE_TYPES : SERVICES)}</select></div>
-      <div class="field"><label>السعر</label><input class="inp num" id="qPrice" value="100" inputmode="numeric"></div>
-      <div class="field"><label>حالة الدفع</label><select class="inp" id="qPay"><option value="manual_pending">بانتظار الدفع</option><option value="paid">مدفوع</option><option value="pending_quote">بانتظار التسعير</option></select></div>
+      ${catalogFields('q',ds.kind==='cases'?CASE_TYPES:SERVICES)}
+      <div class="field"><label>حالة الدفع</label><select class="inp" id="qPay"><option value="manual_pending">بانتظار الدفع</option><option value="paid">مدفوع</option><option value="pending_quote" disabled>بانتظار التسعير</option></select></div>
       <div class="field"><label>الأولوية</label><select class="inp" id="qPri">${Object.entries(PRI).reverse().map(([k, v]) => `<option value="${k}" ${k === 'normal' ? 'selected' : ''}>${v.l}</option>`).join('')}</select></div>
       <div class="field full"><label>تفاصيل الطلب</label><textarea class="inp" id="qDet" placeholder="وصف مختصر لما يطلبه العميل"></textarea></div>`],
     case: ['طلب توكيل جديد', `<div class="field"><label>اسم العميل</label><input class="inp" id="qName" autofocus></div>
       <div class="field"><label>رقم الجوال</label><input class="inp ltr num" id="qPhone" dir="ltr" style="text-align:left"></div>
-      <div class="field"><label>نوع القضية</label><select class="inp" id="qSv">${svOpts(CASE_TYPES)}</select></div>
+      ${source}${catalogFields('q',CASE_TYPES)}
       <div class="field"><label>المحامي</label><select class="inp" id="qEmp"><option value="">لاحقًا</option>${teamOpts('')}</select></div>
       <div class="field full"><label>ملخص القضية</label><textarea class="inp" id="qDet"></textarea></div>`],
     ent: ['تفعيل منشأة', `<div class="field"><label>اسم المنشأة</label><input class="inp" id="qName" autofocus></div>
@@ -296,13 +318,15 @@ function quickAdd(kind, ds = {}) {
   }[kind];
   openModal(`<div class="m-h"><h3 class="h2 grow" style="font-weight:600">${F[0]}</h3><button class="icon-btn" data-a="mClose">${ic('x')}</button></div><div class="m-b"><div class="form-grid">${F[1]}</div></div>
   <div class="m-f"><span class="muted" style="font-size:12px;margin-inline-end:auto"><span class="kbd">Ctrl Enter</span> للحفظ</span><button class="btn btn-q" data-a="mClose">إلغاء</button><button class="btn btn-p" data-a="qaSave" data-k="${kind}">حفظ</button></div>`, 'lg');
-  setTimeout(() => {
-    const kd = $('#qKind'), sv = $('#qSv'), pr = $('#qPrice');
-    if (kd && sv) kd.onchange = () => { sv.innerHTML = svOpts(kd.value === 'cases' ? CASE_TYPES : SERVICES); if (pr) pr.value = SV(sv.value).price; };
-    if (sv && pr) sv.onchange = () => { pr.value = SV(sv.value).price; };
-    if (sv && pr) pr.value = SV(sv.value).price;
-  }, 30);
-  $('#modal').onkeydown = (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) A.qaSave({ dataset: { k: kind } }); };
+  const kd=$('#qKind'),sv=$('#qSv');
+  if(sv){
+    bindCatalog('q');
+    $('#modal [data-a="qaSave"]').dataset.nonce=crypto.randomUUID();
+    if(kd)kd.onchange=()=>{sv.innerHTML=catalogOptions(kd.value==='cases'?CASE_TYPES:SERVICES);sv.onchange();};
+  }
+  $('#modal').onkeydown=e=>{
+    if(e.key==='Enter' && (e.ctrlKey||e.metaKey)){e.preventDefault();$('#modal [data-a="qaSave"]')?.click();}
+  };
 }
 
 /* ==========================================================

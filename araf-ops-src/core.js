@@ -178,11 +178,11 @@ function drawerBack() { DR.stack.pop(); if (!DR.stack.length) return closeDrawer
 
 /* ---------- Modal ---------- */
 function openModal(html, size = '') {
-  const w = $('#modal'); w.innerHTML = `<div class="modal ${size}">${html}</div>`;
-  requestAnimationFrame(() => w.classList.add('show'));
+  const w = $('#modal'); clearTimeout(w.cleanup); w.onkeydown=null; w.innerHTML = `<div class="modal ${size}">${html}</div>`;
+  w.classList.add('show');
   setTimeout(() => { const f = w.querySelector('[autofocus], .inp'); f && f.focus(); }, 60);
 }
-function closeModal() { const w = $('#modal'); w.classList.remove('show'); setTimeout(() => { if (!w.classList.contains('show')) w.innerHTML = ''; }, 220); }
+function closeModal() { const w = $('#modal'); if(w.querySelector('[aria-busy=true]'))return; w.onkeydown=null; w.classList.remove('show'); clearTimeout(w.cleanup); w.cleanup=setTimeout(() => { if (!w.classList.contains('show')) w.innerHTML = ''; }, 220); }
 
 /* ---------- Popover / context menu ---------- */
 function openPop(anchorOrXY, items, opts = {}) {

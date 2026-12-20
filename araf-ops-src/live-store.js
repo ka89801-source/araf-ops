@@ -14,21 +14,47 @@
       if (!this.user) throw new Error('سجّل الدخول أولًا');
       if (admin && !['admin', 'manager'].includes(this.user.role)) throw new Error('هذا الإجراء متاح للإدارة');
     }
-    async all(table, filters = {}) {
+    async all(table, filters = {}, fields = '*', limit = Infinity) {
       this.requireUser(); const rows = [], size = 500;
       for (let start = 0; ; start += size) {
-        let q = this.db.from(table).select('*').order('created_at', { ascending: false }).order('id', { ascending: false });
+        let q = this.db.from(table).select(fields).order('created_at', { ascending: false }).order('id', { ascending: false });
         for (const [key, val] of Object.entries(filters)) q = q.eq(key, val);
-        const { data, error } = await q.range(start, start + size - 1);
+        const { data, error } = await q.range(start, Math.min(start + size,limit) - 1);
         if (error) throw new Error(error.message || 'تعذر تحميل البيانات');
         if (!Array.isArray(data)) throw new Error('استجابة بيانات غير صالحة');
-        rows.push(...data); if (data.length < size) break;
+        rows.push(...data); if (data.length < size || rows.length>=limit) break;
       }
       return rows;
     }
-    async requests() {
+    async requests(delta=false) {
+      this.requireUser();
       const filter = ['admin', 'manager'].includes(this.user.role) ? {} : { assigned_to: this.user.id };
-      return this.all('service_requests', filter);
+      if(!delta)return this.all('ops_v2_order_list',filter);
+      const versions=await this.all('service_requests',filter,'id,updated_at');
+      const changed=versions.filter(v=>!this.rows[v.id] || !v.updated_at || this.rows[v.id].updated_at!==v.updated_at);
+      if(!changed.length && versions.length===Object.keys(this.rows).length)return null;
+      const fresh=new Map();
+      for(let i=0;i<changed.length;i+=80){
+        let q=this.db.from('ops_v2_order_list').select('*').in('id',changed.slice(i,i+80).map(v=>v.id));
+        if(filter.assigned_to)q=q.eq('assigned_to',filter.assigned_to);
+        const {data,error}=await q;
+        if(error||!Array.isArray(data))throw new Error(error?.message||'تعذرت مزامنة الطلبات');
+        for(const row of data)fresh.set(row.id,row);
+      }
+      return versions.map(v=>fresh.get(v.id) || (v.updated_at===this.rows[v.id]?.updated_at?this.rows[v.id]:null)).filter(Boolean);
+    }
+    async attachments(id){
+      this.requireUser();
+      const row=this.rows[id];
+      if(!row)return [];
+      if(Object.hasOwn(row,'attachments'))return row.attachments||[];
+      const {data,error}=await this.db.from('service_requests').select('attachments,updated_at').eq('id',id).maybeSingle();
+      if(error || !data || row!==this.rows[id] || data.updated_at!==row.updated_at)throw new Error('تعذر تحميل المرفقات. حدّث الطلب');
+      row.attachments=Array.isArray(data.attachments)?data.attachments:[];
+      return row.attachments;
+    }
+    deferredAudit(...args){
+      return this.audit(...args).catch(()=> 'حُفظ التغيير، لكن تعذر تسجيل النشاط');
     }
     async audit(id, action, description) {
       this.requireUser();
@@ -47,7 +73,7 @@
       this.requireUser(); const row = this.rows[id];
       if (!row) throw new Error('حدّث القائمة ثم أعد المحاولة');
       if (!['admin', 'manager'].includes(this.user.role) && row.assigned_to !== this.user.id) throw new Error('الطلب غير مسند إليك');
-      if (['assigned_to','assigned_by','assigned_at'].some(key => Object.hasOwn(changes, key))) this.requireUser(true);
+      if (['assigned_to','assigned_by','assigned_at','price','payment_status','service_type','service_name'].some(key => Object.hasOwn(changes, key))) this.requireUser(true);
       const allowed = new Set(['status','priority','price','payment_status','assigned_to','assigned_by','assigned_at',
         'service_type','service_name','contacted_at','closed_at','closed_by','notes','case_current_stage','case_last_session_summary',
         'case_sessions_count','case_next_action','case_next_session_at','case_followup_updated_at','case_followup_updated_by','case_followup_updated_by_name']);
@@ -57,10 +83,11 @@
       q = row.updated_at ? q.eq('updated_at', row.updated_at) : q.is('updated_at', null);
       const { data, error } = await q.select('*').maybeSingle();
       if (error) throw new Error(error.message || 'تعذر حفظ التغيير');
+      if (data && String(data.id)!==String(id)) throw new Error('لم يؤكد الخادم هوية الطلب');
       if (!data) { const conflict = new Error('تغيّر الطلب أو لم تُمنح صلاحية الحفظ. حدّث القائمة ثم أعد المحاولة.'); conflict.code = 'REQUEST_CONFLICT'; throw conflict; }
       this.rows[id] = data;
-      const audit = this.audit(id, action, description).catch(() => 'حُفظ التغيير، لكن تعذر تسجيل النشاط');
-      return options.deferAudit ? { data, audit } : { data, warning: await audit };
+      const audit = this.deferredAudit(id,action,description);
+      return options.deferAudit!==false ? { data, audit } : { data, warning: await audit };
     }
     async changeService(id, service, reason) {
       this.requireUser();
@@ -89,10 +116,10 @@
       catch (error) {
         if (error.code !== 'REQUEST_CONFLICT') throw error;
         const {data:latest,error:readError} = await this.db.from('service_requests').select('*').eq('id',id).maybeSingle();
-        if (readError || !latest) throw error;
+        if (readError || !latest || latest.updated_at===original.updated_at) throw error;
         // Keep notes and other unrelated updates, but never close over a change
         // to the outcome, assigned employee, price, payment or closure itself.
-        const protectedFields = ['status','assigned_to','assigned_by','assigned_at','price','payment_status','closed_at','closed_by','closing_note'];
+        const protectedFields = ['status','assigned_to','assigned_by','assigned_at','price','payment_status','service_type','service_name','closed_at','closed_by','closing_note'];
         if (protectedFields.some(key => (latest[key] ?? null) !== (original[key] ?? null))) {
           throw new Error('تغيّرت حالة الطلب أو قيمته أو إسناده؛ حدّث الطلب وراجعه قبل الإقفال');
         }
@@ -112,7 +139,7 @@
       catch (error) {
         if (error.code !== 'REQUEST_CONFLICT') throw error;
         const { data: latest, error: readError } = await this.db.from('service_requests').select('*').eq('id', id).maybeSingle();
-        if (readError || !latest) throw error;
+        if (readError || !latest || latest.updated_at===original.updated_at) throw error;
         // Retry once only when unrelated fields changed. A competing assignment
         // or status change must be reviewed, never silently overwritten.
         if (['assigned_to','assigned_by','assigned_at','status'].some(key => (latest[key] ?? null) !== (original[key] ?? null))) {
@@ -129,26 +156,34 @@
         { by: this.user.name, by_id: this.user.id, at: new Date().toISOString(), text: text.trim() }] }, 'note', 'إضافة ملاحظة');
     }
     async insert(table, payload, admin = false) {
-      this.requireUser(admin);
-      if (!['service_requests','employees','support_tickets','request_delete_requests','ops_reset_requests'].includes(table)) throw new Error('جدول غير مسموح');
+      this.requireUser(admin || table==='service_requests');
+      if (!['service_requests','employees','support_tickets','ops_reset_requests'].includes(table)) throw new Error('جدول غير مسموح');
       const { data, error } = await this.db.from(table).insert(payload).select('*').single();
-      if (error || !data) throw new Error(error?.message || 'لم يؤكد الخادم الحفظ');
+      if (error || !data?.id) throw new Error(error?.code==='23505'?'سبق تسجيل الطلب. حدّث القائمة للتحقق':error?.message || 'لم يؤكد الخادم الحفظ');
       return data;
     }
     async convertTicket(id, service, name, price, payment) {
       this.requireUser();
       if (!Number.isFinite(price) || price < 0) throw new Error('السعر غير صالح');
-      const { data, error } = await this.db.rpc('convert_support_ticket_to_request', {
+      this.requireUser(true);
+      const { data, error } = await this.db.rpc('ops_v2_convert_ticket', {
         p_ticket_id: id, p_service_type: service, p_service_name: name, p_price: price,
-        p_payment_status: payment, p_converted_by: this.user.id, p_converted_by_name: this.user.name });
-      if (error) throw new Error(error.message || 'تعذر التحويل'); return data;
+        p_payment_status: payment });
+      if (error || data?.ok!==true) throw new Error(error?.message || 'تعذر تأكيد التحويل'); return data;
+    }
+    async requestDelete(id,reason){
+      this.requireUser(true);
+      if(!reason.trim())throw new Error('اكتب سبب الحذف');
+      const result=await this.v2Rpc('ops_v2_delete_request',{p_id:id,p_reason:reason,p_pending:null,p_version:this.rows[id]?.updated_at??null});
+      if(result.pending?.status!=='pending'||String(result.pending.request_id)!==String(id)||!result.pending.id)throw new Error('لم يؤكد الخادم طلب الحذف');
+      return result;
     }
     async approveDelete(request) {
       this.requireUser(true);
-      if (!request || request.status !== 'pending' || request.requested_by === this.user.id) throw new Error('يلزم اعتماد طلب الحذف من مستخدم آخر');
-      const { data, error } = await this.db.rpc('approve_and_delete_service_request', {
-        p_request_id: request.request_id, p_approved_by: this.user.id, p_approved_by_name: this.user.name });
-      if (error) throw new Error(error.message || 'تعذر اعتماد الحذف'); return data;
+      if (!request?.id || request.status !== 'pending' || String(request.requested_by)===String(this.user.id)) throw new Error('يلزم اعتماد طلب الحذف من مستخدم آخر');
+      const result=await this.v2Rpc('ops_v2_delete_request',{p_id:request.request_id,p_pending:request.id,p_reason:null,p_version:this.rows[request.request_id]?.updated_at??null});
+      if(result.deleted!==true||String(result.id)!==String(request.request_id))throw new Error('لم يؤكد الخادم الحذف');
+      return result;
     }
     async v2Rpc(name, payload = {}) {
       this.requireUser();

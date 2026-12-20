@@ -48,9 +48,9 @@ test('successful write uses original fields, existing version, then audit',async
 test('RLS/permission error never updates the displayed store',async()=>{const db=mockDB(()=>({error:{message:'denied'}})),s=store(db);s.rows.r1={id:'r1',status:'new',updated_at:'old'};await assert.rejects(s.patchRequest('r1',{status:'done'}),/denied/);assert.equal(s.rows.r1.status,'new');assert.equal(db.calls.length,1);});
 test('concurrent update returns conflict instead of overwriting notes',async()=>{const s=store(mockDB(()=>({data:null})));s.rows.r1={id:'r1',notes:[{text:'first'}],updated_at:'old'};await assert.rejects(s.addNote('r1','second'),/تغيّر/);assert.equal(s.rows.r1.notes.length,1);});
 test('note preserves existing metadata and original notes contract',async()=>{const db=mockDB(op=>({data:{id:'r1',...op.update?.[0]}})),s=store(db);s.rows.r1={id:'r1',notes:[{by:'Old',text:'first',extra:true}],updated_at:'old'};await s.addNote('r1','second');const notes=db.calls[0].update[0].notes;assert.equal(notes[0].extra,true);assert.equal(notes[1].by_id,'e1');assert.equal(notes[1].by,'Operator');});
-test('audit failure is reported separately after a successful save',async()=>{const s=store(mockDB(op=>op.table==='request_activity_log'?{error:{message:'audit failure'}}:{data:{id:'r1',status:'done'}}));s.rows.r1={updated_at:'old'};const r=await s.patchRequest('r1',{status:'done'});assert.ok(r.warning);assert.equal(s.rows.r1.status,'done');});
-test('deletion uses the existing approval RPC and forbids self approval',async()=>{const db=mockDB(()=>({data:true})),s=store(db);await assert.rejects(s.approveDelete({request_id:'r1',status:'pending',requested_by:'e1'}));assert.equal(db.calls.length,0);await s.approveDelete({request_id:'r1',status:'pending',requested_by:'e2'});assert.equal(db.calls[0].rpc,'approve_and_delete_service_request');});
-test('support conversion calls existing RPC and validates price',async()=>{const db=mockDB(()=>({data:'r1'})),s=store(db);await assert.rejects(s.convertTicket('t1','consultation','Consult',-1,'paid'));await s.convertTicket('t1','consultation','Consult',100,'paid');assert.equal(db.calls[0].rpc,'convert_support_ticket_to_request');assert.equal(db.calls[0].payload.p_converted_by,'e1');});
+test('audit failure is reported separately after a successful save',async()=>{const s=store(mockDB(op=>op.table==='request_activity_log'?{error:{message:'audit failure'}}:{data:{id:'r1',status:'done'}}));s.rows.r1={updated_at:'old'};const r=await s.patchRequest('r1',{status:'done'},'status_change','test',{deferAudit:false});assert.ok(r.warning);assert.equal(s.rows.r1.status,'done');});
+test('deletion uses the authenticated approval RPC and forbids self approval',async()=>{const db=mockDB(()=>({data:{deleted:true,id:'r1'}})),s=store(db);s.auth=db;await assert.rejects(s.approveDelete({id:'d',request_id:'r1',status:'pending',requested_by:'e1'}));assert.equal(db.calls.length,0);await s.approveDelete({id:'d',request_id:'r1',status:'pending',requested_by:'e2'});assert.equal(db.calls[0].rpc,'ops_v2_delete_request');});
+test('support conversion calls authenticated RPC and validates price',async()=>{const db=mockDB(()=>({data:{ok:true}})),s=store(db);await assert.rejects(s.convertTicket('t1','consultation','Consult',-1,'paid'));await s.convertTicket('t1','consultation','Consult',100,'paid');assert.equal(db.calls[0].rpc,'ops_v2_convert_ticket');assert.equal(db.calls[0].payload.p_converted_by,undefined);});
 test('new rows keep database-generated request IDs',async()=>{const db=mockDB(op=>({data:{...op.insert[0],id:'server-id'}})),s=store(db);const row=await s.insert('service_requests',{customer_name:'Test'});assert.equal(row.id,'server-id');assert.equal(db.calls[0].insert[0].id,undefined);});
 test('assignment returns the saved row without waiting for audit; audit errors still surface',async()=>{
  let finishAudit;const waiting=new Promise(resolve=>finishAudit=resolve);
@@ -168,4 +168,32 @@ test('activity uses only actual production columns for every request action',asy
  for(const [action,type] of [['assign','assigned'],['close','closed'],['status_change','status_changed'],['note','note_added'],['payment','payment'],['case_followup','case_followup'],['delete_request','delete_request']]){
   assert.equal(await s.audit(request,action,'Activity description'),'');assert.equal(db.calls.at(-1).insert[0].action_type,type);
  }
+});
+
+test('polling reuses unchanged rows, removes absent IDs and only reads changed details',async()=>{
+ const calls=[];const db={from(table){assert.equal(table,'ops_v2_order_list');return {select(){return this},async in(col,ids){calls.push(ids);return {data:[{id:'new',updated_at:'2'}]}}}}};
+ const s=store(db);s.rows={same:{id:'same',updated_at:'1',details:'keep'},gone:{id:'gone',updated_at:'1'}};
+ s.all=async(table,filter,fields)=>{assert.equal(fields,'id,updated_at');return [{id:'new',updated_at:'2'},{id:'same',updated_at:'1'}];};
+ const rows=await s.requests(true);assert.deepEqual(rows.map(x=>x.id),['new','same']);assert.equal(rows[1],s.rows.same);
+ s.rows={new:rows[0],same:rows[1]};assert.equal(await s.requests(true),null);assert.deepEqual(calls,[['new']]);
+});
+test('attachments load once from the same version and reject a late response',async()=>{
+ const db=mockDB(()=>({data:{attachments:['https://example.test/file'],updated_at:'v1'}})),s=store(db);
+ s.rows.r={id:'r',updated_at:'v1'};await s.attachments('r');await s.attachments('r');assert.equal(db.calls.length,1);
+ assert.deepEqual(db.calls[0].select,['attachments,updated_at']);s.rows.r={id:'r',updated_at:'v2'};
+ await assert.rejects(s.attachments('r'),/المرفقات/);assert.equal(s.rows.r.attachments,undefined);
+});
+test('price and payment cannot be changed by assigned staff',async()=>{
+ const db=mockDB(()=>({})),s=store(db);s.user={id:'e2',role:'employee'};s.rows.r={assigned_to:'e2'};
+ for(const changes of [{price:5},{payment_status:'paid'},{service_type:'memo'}])await assert.rejects(s.patchRequest('r',changes),/للإدارة/);
+ assert.equal(db.calls.length,0);
+});
+test('delete RPC must confirm the exact target and uses a trusted actor',async()=>{
+ const s=store(mockDB(()=>({})));s.rows.r={updated_at:'before'};
+ s.auth={rpc:async(name,payload)=>{
+   assert.equal(name,'ops_v2_delete_request');assert.equal(payload.p_version,'before');assert.equal(payload.p_approved_by,undefined);
+   return {data:{deleted:true,id:'other'}};
+ }};
+ await assert.rejects(s.approveDelete({id:'d',request_id:'r',requested_by:'other',status:'pending'}),/لم يؤكد/);
+ await assert.rejects(s.requestDelete('r','sample'),/لم يؤكد/);
 });

@@ -13,7 +13,8 @@ LIVE.acceptActivity = function(activity) {
   const row=mapActivity(activity),index=LOG.findIndex(l=>l.id===row.id);
   if(index<0)LOG.unshift(row);else LOG.splice(index,1,row);
   LOG.sort((a,b)=>b.at-a.at);
-  if(LIVE.ready && ['home','activity'].includes(S.route) && !$('#modal')?.classList.contains('show') && !$('#drawer')?.classList.contains('show')) rerender();
+  if(LIVE.ready && S.route==='home' && $('#feed'))$('#feed').innerHTML=LOG.slice(0,6).map(logItem).join('');
+  if(LIVE.ready && S.route==='activity')rerender();
 };
 const val = (id) => $('#' + id)?.value?.trim() || '';
 async function liveApi(route, body) {
@@ -33,23 +34,15 @@ function mapEmployee(row) {
     cap: 12, skills: [], last: liveDate(row.last_login_at), joined: liveDate(row.created_at) };
 }
 function mapRequest(row) {
-  const type=String(row.service_type || '').trim(),savedName=String(row.service_name || '').trim();
-  let service = serviceKey(type === 'أعراف تحقّق' ? savedName : type || savedName) || 'general';
-  // Current service type takes precedence over the historical intake source.
-  const direct = SERVICES.some(s=>s.key===service) || type==='custom_service';
-  const cases = CASE_TYPES.some(s=>s.key===service) || service==='case_representation' ||
-    (!direct && ['cases','custom_case'].includes(row.source));
-  const displayValue=savedName || service;
-  const displayKey=serviceKey(displayValue);
-  const displayName=SERVICE_FALLBACK_NAMES[displayValue] || (/^[a-z][a-z0-9_]*$/i.test(displayValue) ? ([...SERVICES,...CASE_TYPES].find(s=>s.key===displayKey)?.name || savedName || 'خدمة غير محددة') : displayValue);
   const closure = (Array.isArray(row.notes) ? row.notes : []).slice().reverse().find(n => n.kind === 'closure');
   return { ...row, id: String(row.id), customer: row.customer_name || '', phone: row.customer_phone || '',
-    service, service_name: displayName, kind: cases ? 'cases' : 'direct',
+    ...resolveService(row), priced:row.price!=null && row.payment_status!=='pending_quote',
     status: Object.hasOwn(ST, row.status) ? row.status : 'unknown',
     payment: Object.hasOwn(PAY, row.payment_status) ? row.payment_status : 'unknown',
     priority: Object.hasOwn(PRI, row.priority) ? row.priority : 'normal',
-    source: row.source || 'direct_services', price: Number(row.price) || 0, details: row.details || '',
+    source: intakeSource(row), price: Number(row.price) || 0, details: row.details || '',
     org: /^(شركة|مؤسسة|مجموعة|جمعية|مصنع)/.test(row.customer_name || ''),
+    filesPending:!Object.hasOwn(row,'attachments'),
     attachments: Array.isArray(row.attachments) ? row.attachments : [],
     notes: (Array.isArray(row.notes) ? row.notes : []).map(n => ({ ...n, by: n.by_id || n.by, name: n.by, at: liveDate(n.at) })),
     created_at: liveDate(row.created_at), updated_at: liveDate(row.updated_at || row.created_at),
@@ -66,10 +59,14 @@ SUB_ST.unknown = {l:'غير محدد',b:'b-ghost'};
 PLANS.unknown = {key:'unknown',name:'باقة غير محددة',price:0,c:'#A3ADB3',quota:{}};
 const knownPlan = (key) => Object.hasOwn(PLANS, key) ? key : 'unknown';
 function applyBusiness(snapshot) {
-  const usage = {};
+  const usage = {},byEntity=new Map();
+  for(const row of snapshot.usage || []){
+    if(!byEntity.has(row.entity_id))byEntity.set(row.entity_id,[]);
+    byEntity.get(row.entity_id).push(row);
+  }
   for (const e of snapshot.entities || []) {
     usage[e.id] = {};
-    for (const row of snapshot.usage || []) {
+    for (const row of byEntity.get(e.id) || []) {
       if (row.entity_id !== e.id || row.reversed_at) continue;
       if (e.current_cycle_start && row.cycle_start && String(row.cycle_start).slice(0,10) !== String(e.current_cycle_start).slice(0,10)) continue;
       if (e.current_cycle_end && row.cycle_end && String(row.cycle_end).slice(0,10) !== String(e.current_cycle_end).slice(0,10)) continue;
@@ -98,22 +95,31 @@ function rebuildMetrics() {
   const read = new Set(NOTIFS.filter(n=>!n.unread).map(n=>n.id));
   replaceRows(NOTIFS, REQUESTS.filter(r=>isOpen(r) && (!r.assigned_to || isLate(r))).map(r=>({id:'req:'+r.id,g:'urgent',ic:'file',t:esc(r.customer)+' — '+esc(svName(r)),at:r.created_at,unread:!read.has('req:'+r.id),acts:[['فتح الطلب','req:'+r.id]]})));
 }
-LIVE.refresh = async function () {
-  if (LIVE.refreshPromise) return LIVE.refreshPromise;
+LIVE.refresh = async function (sections=null,delta=false) {
+  if (LIVE.refreshPromise) {
+    if(!sections || delta)return LIVE.refreshPromise;
+    await LIVE.refreshPromise;
+    return LIVE.refresh(sections);
+  }
   LIVE.refreshPromise = (async () => {
+    let changed=!delta;
     const jobs = {
-      team: async()=>{ const rows=await LIVE.store.all('employees'); replaceRows(TEAM, rows.map(mapEmployee)); if(!TEAM.some(t=>t.id===ME)) TEAM.push(mapEmployee({...LIVE.store.user,full_name:LIVE.store.user.name,status:'active'})); },
-      requests: async()=>{ const version=LIVE.requestVersion; const rows=await LIVE.store.requests(); if(version!==LIVE.requestVersion || [...LIVE.pending].some(k=>k.startsWith('request:')))return; LIVE.store.rows=Object.fromEntries(rows.map(r=>[String(r.id),r])); replaceRows(REQUESTS,rows.map(mapRequest)); },
+      team: async()=>{ const rows=await LIVE.store.all('employees',{},'id,full_name,email,phone,status,role,created_at,last_login_at'); replaceRows(TEAM, rows.map(mapEmployee)); if(!TEAM.some(t=>t.id===ME)) TEAM.push(mapEmployee({...LIVE.store.user,full_name:LIVE.store.user.name,status:'active'})); },
+      requests: async()=>{ const version=LIVE.requestVersion; const rows=await LIVE.store.requests(delta); if(!rows || (delta && ($('#drawer')?.classList.contains('show') || $('#modal')?.classList.contains('show'))) || version!==LIVE.requestVersion || [...LIVE.pending].some(k=>k.startsWith('request:')))return; changed=true; LIVE.store.rows=Object.fromEntries(rows.map(r=>[String(r.id),r])); replaceRows(REQUESTS,rows.map(mapRequest)); },
       support: async()=>replaceRows(TICKETS,(await LIVE.store.all('support_tickets')).map(t=>({...t,customer:t.name || t.customer_name || '',phone:t.phone || t.customer_phone || '',body:t.problem || t.message || t.details || '',subject:t.subject || 'رسالة دعم',channel:t.channel || 'نموذج الموقع',at:liveDate(t.created_at),status:t.status === 'new' ? 'open' : Object.hasOwn(TK_ST,t.status) ? t.status : 'open'}))),
-      activity: async()=>{const version=LIVE.activityVersion,rows=await LIVE.store.all('request_activity_log');if(version===LIVE.activityVersion)replaceRows(LOG,rows.map(mapActivity));},
-      deletes: async()=>{ const version=LIVE.deleteVersion,rows=await LIVE.store.all('request_delete_requests',{status:'pending'});if(version===LIVE.deleteVersion)LIVE.deletes=rows; },
+      activity: async()=>{const version=LIVE.activityVersion,rows=await LIVE.store.all('request_activity_log',{},'id,request_id,created_at,actor_id,action_type,description',S.route==='activity'?Infinity:40);if(version===LIVE.activityVersion)replaceRows(LOG,rows.map(mapActivity));},
+      deletes: async()=>{ const version=LIVE.deleteVersion,rows=await LIVE.store.all('request_delete_requests',{status:'pending'},'id,request_id,requested_by,requested_by_name,status,created_at');if(version===LIVE.deleteVersion){
+        if(rows.length!==LIVE.deletes.length || rows.some((x,i)=>x.id!==LIVE.deletes[i]?.id))changed=true;
+        LIVE.deletes=rows;
+      } },
       business: async()=>{const version=LIVE.businessVersion,snapshot=await liveApi('ops-business-snapshot');if(version===LIVE.businessVersion)applyBusiness(snapshot);},
       messages: async()=>{await LIVE.refreshMessages();if(LIVE.errors.messages)throw new Error(LIVE.errors.messages);},
       activation: async()=>{ const version=LIVE.businessVersion,data=await liveApi('ops-business-activation-requests');if(version!==LIVE.businessVersion)return; replaceRows(ACTIVATIONS,(data.requests || []).map(a=>({...a,name:a.entity_name || '',type:a.entity_type || '',contact:a.contact_name || a.contact_details || '',phone:a.contact_phone || '',plan:knownPlan(a.requested_plan),at:liveDate(a.created_at),note:a.metadata?.closed_note || a.metadata?.contacted_note || '',cr:a.metadata?.commercial_registration || '',city:a.metadata?.city || '',email:a.metadata?.email || ''}))); }
     };
-    await Promise.allSettled(Object.entries(jobs).map(async([key,fn])=>{ try {await fn();delete LIVE.errors[key];}catch(e){LIVE.errors[key]=e.message;} }));
-    rebuildMetrics();
-    if(LIVE.ready){ livePaintStatus(); if(!$('#modal')?.classList.contains('show') && !$('#drawer')?.classList.contains('show') && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || '')) rerender(); }
+    await Promise.allSettled(Object.entries(jobs).filter(([key])=>!sections || sections.includes(key)).map(async([key,fn])=>{ try {await fn();delete LIVE.errors[key];}catch(e){LIVE.errors[key]=e.message;} }));
+    if(!changed && ['requests','cases'].includes(S.route)){livePaintStatus();paintNav();return;}
+    if(!sections || sections.includes('requests'))rebuildMetrics();
+    if(LIVE.ready){ livePaintStatus(); if(!LIVE.pending.size && !$('#modal')?.classList.contains('show') && !$('#drawer')?.classList.contains('show') && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || '')) rerender(); }
   })().finally(()=>LIVE.refreshPromise=null);
   return LIVE.refreshPromise;
 };
@@ -138,20 +144,46 @@ function livePaintStatus() {
 }
 async function bootLive() {
   try {
-    if(!window.sb || !window.opsAuth) throw new Error('تعذر تحميل اتصال Supabase');
-    LIVE.store=new window.ArafLiveStore(window.sb,window.opsAuth,liveApi);
+    if(!window.opsAuth) throw new Error('تعذر تحميل اتصال Supabase');
+    LIVE.store=new window.ArafLiveStore(window.opsAuth,window.opsAuth,liveApi);
     LIVE.store.onActivity=LIVE.acceptActivity;
     const user=await LIVE.store.verify(); ME=user.id;
+    const actor=await LIVE.store.v2Rpc('ops_v2_order_actor');
+    if(actor.auth_id!==user.auth_user_id || actor.id!==user.id || actor.role!==user.role)
+      throw new Error('راجع ربط حساب الإدارة بالموظف وصلاحيته');
+    parseHash();
     await LIVE.refresh();
     if(LIVE.errors.requests || LIVE.errors.team) throw new Error('تعذر تحميل الطلبات أو الفريق: '+(LIVE.errors.requests || LIVE.errors.team));
     shell(); try {setTheme(localStorage.getItem('araf-ops-theme') || 'light');}catch(_){setTheme('light');}
     $('#scroll').insertAdjacentHTML('afterbegin','<div id="liveStatus" class="row gap12" style="padding:10px 24px;font-size:12px"></div>');
     LIVE.ready=true; window.ARAF_READY=true; parseHash(); render(false); livePaintStatus();
-    setInterval(()=>{if(!document.hidden)LIVE.refreshMessages();},15000);
-    setInterval(()=>{if(!document.hidden){void legalRefresh();void legalWake();}},5000);
-    setInterval(()=>{ if(!document.hidden && !LIVE.pending.size && !$('#modal')?.classList.contains('show') && !$('#drawer')?.classList.contains('show')) LIVE.refresh(); },30000);
-    document.addEventListener('visibilitychange',()=>{if(!document.hidden && !LIVE.pending.size && !$('#modal')?.classList.contains('show') && !$('#drawer')?.classList.contains('show'))LIVE.refresh();});
-    window.opsAuth.auth.onAuthStateChange((event)=>{ if(event==='SIGNED_OUT'){LIVE.ready=false;window.ARAF_READY=false;location.replace('login.html');} });
+    let syncTimer,lastSync=Date.now(),lastFull=Date.now();
+    const sync=()=>{
+      if(!LIVE.ready || document.hidden || LIVE.refreshPromise)return;
+      if(LIVE.pending.size ||
+        $('#modal')?.classList.contains('show') || $('#drawer')?.classList.contains('show')){void LIVE.refreshMessages();return;}
+      lastSync=Date.now();
+      const sections=['requests','deletes','messages'];
+      if(lastSync-lastFull>=180000){
+        lastFull=lastSync;sections.push('team','support','business','activation','activity');
+      }else if(S.route==='business')sections.push('business','activation');
+      else if(['activity','support','team'].includes(S.route))sections.push(S.route);
+      else if(S.route==='home')sections.push('activity');
+      void LIVE.refresh(sections,true);
+    };
+    const visibility=()=>{
+      clearInterval(syncTimer);
+      if(document.hidden){timers.forEach(clearInterval);timers=[];return;}
+      if(!timers.length && $('#cdHero'))after($('#view'));
+      if(Date.now()-lastSync>15000)sync();
+      syncTimer=setInterval(sync,30000);
+
+    };
+    visibility();document.addEventListener('visibilitychange',visibility);
+    window.addEventListener('hashchange',()=>{
+      if(['activity','business','support','team'].includes(S.route))void LIVE.refresh(S.route==='business'?['business','activation']:[S.route]);
+    });
+    window.opsAuth.auth.onAuthStateChange((event,session)=>{ if(event==='SIGNED_OUT' || (session?.user?.id && session.user.id!==user.auth_user_id)){LIVE.ready=false;window.ARAF_READY=false;location.replace('login.html');} });
   } catch(e) {
     if(e.status===401 || e.status===403){location.replace('login.html');return;}
     document.body.innerHTML=`<main class="welcome-screen" dir="rtl" aria-labelledby="welcomeTitle"><div class="welcome-content">

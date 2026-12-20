@@ -2,11 +2,7 @@ const pReq = (n) => n === 0 ? 'لا طلبات' : plural(n, 'طلب واحد', '
 /* ==========================================================
    خريطة التدفق — من أين تأتي الطلبات وإلى أين تنتهي
    ========================================================== */
-const SRC_G = {
-  direct_services: 'الموقع — خدمات', cases: 'الموقع — توكيل', whatsapp: 'واتساب', call: 'اتصال', instagram: 'إنستغرام', linkedin: 'لينكدإن',
-  referral: 'إحالة', old_customer: 'عميل سابق', custom_case: 'قضية غير مدرجة', custom_service: 'خدمة غير مدرجة',
-  support_ticket: 'الدعم الفني', subscription: 'باقة منشأة', ai_assistant: 'المساعد القانوني', biz: 'بوابة المنشآت',
-};
+const SRC_G = {...SRC, direct_services:'الموقع — خدمات', cases:'الموقع — توكيل', biz:'بوابة المنشآت'};
 /* أعمدة المجرى: وصل ← القناة ← الإسناد ← النتيجة */
 const FL = [
   { h: 'وصل', nodes: { all: { l: 'كل الطلبات', c: '#1B3A4B', d: '#4E93B5' } } },
@@ -43,7 +39,7 @@ function flowItems() {
   TICKETS.forEach((t) => {
     if (t.at < from) return;
     const open = t.status === 'open';
-    it.push({ k: ['all', 'support', open ? 'no' : 'yes', open ? 'idle' : 'done'], at: t.at, end: open ? null : new Date(+t.at + 5 * 36e5), src: 'support_ticket', over: open && hoursSince(t.at) > SLA.assign });
+    it.push({ k: ['all', 'support', open ? 'no' : 'yes', open ? 'idle' : 'done'], at: t.at, end: open ? null : liveDate(t.closed_at||t.updated_at), src: 'support_ticket', over: open && hoursSince(t.at) > SLA.assign });
   });
   return it;
 }
