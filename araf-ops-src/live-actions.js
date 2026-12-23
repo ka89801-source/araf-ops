@@ -193,8 +193,9 @@ A.tkClose=el=>LIVE.run('ticket:'+el.dataset.id,async()=>{
   const saved=await LIVE.store.closeTicket(ticket);
   LIVE.supportVersion++;
   const current=TICKETS.find(t=>t.id===el.dataset.id);
-  if(current)Object.assign(current,saved,{id:el.dataset.id,status:'closed',dbStatus:'closed'});
+  if(current)Object.assign(current,{status:'closed',dbStatus:'closed'});
   if($('#drawer')?.contains(el))closeDrawer();
+  if(saved.already_closed)return {warning:'التذكرة مغلقة مسبقًا. حُدّثت القائمة'};
 },'أُغلقت التذكرة. لم تُرسل رسالة للعميل',{button:el,busyLabel:'جارٍ الإغلاق…'});
 const canManage=()=>['admin','manager'].includes(LIVE.store?.user?.role);
 const pendingDelete=id=>LIVE.deletes.find(d=>String(d.request_id)===String(id));

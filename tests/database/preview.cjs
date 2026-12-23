@@ -40,7 +40,9 @@ async function run(browser,root,old){
  await setup(db);
  if(!old){
    await db.exec('alter policy fixture on public.request_delete_requests to anon');
+   await db.exec('alter policy fixture on public.support_tickets to anon; create policy support_read on public.support_tickets for select to authenticated using(true)');
    await db.exec(migration);
+   await db.exec(fs.readFileSync(path.join(root,'supabase/ops-v2-close-ticket.sql'),'utf8'));
    await db.exec(fs.readFileSync(path.join(root,'supabase/ops-v2-pending-read.sql'),'utf8'));
  }
  const html=fs.readFileSync(path.join(root,'index.html'),'utf8');
@@ -57,7 +59,7 @@ async function run(browser,root,old){
   let reply={ok:true,entities:[],usage:[],requests:[]};
   if(name==='ops-business-session')reply={ok:true,admin:{active:true,employee_id:user===1?'a':'m',display_name:'Test',role:user===1?'admin':'manager'},user:{id:uid(user)}};
   if(url.pathname.startsWith('/local/')){
-    const op=req.postDataJSON();entry.write=!!(op.update||op.insert||op.rpc==='ops_v2_delete_request'||op.rpc==='approve_and_delete_service_request');
+    const op=req.postDataJSON();entry.write=!!(op.update||op.insert||op.rpc==='ops_v2_close_ticket'||op.rpc==='ops_v2_delete_request'||op.rpc==='approve_and_delete_service_request');
     const d=performance.now();
     try{
       if(fail&&entry.write){fail=false;reply={error:{message:'اختبار رفض الحفظ'}};}
@@ -129,10 +131,17 @@ async function run(browser,root,old){
    assert.equal(await page.evaluate(()=>!!REQ('r')),false);
    await page.evaluate(()=>{S.tkF='open';go('support')});
    await page.locator('[data-a="openTicket"][data-id="ticket"]').click();
-   await page.locator('[data-a="tkClose"]').click();
+   const button=page.locator('[data-a="tkClose"]');
+   fail=true;await button.click();
+   await page.waitForFunction(()=>!LIVE.pending.size);
+   assert.equal(await page.evaluate(()=>TICKETS.find(t=>t.id==='ticket').status),'open');
+   assert.ok(await button.isVisible());
+   await button.click();
    await page.waitForFunction(()=>!LIVE.pending.size && TICKETS.find(t=>t.id==='ticket')?.status==='closed',null,{timeout:5000});
    await page.reload();await page.waitForFunction(()=>window.ARAF_READY);
    assert.equal(await page.evaluate(()=>TICKETS.find(t=>t.id==='ticket')?.status),'closed');
+   assert.equal(calls.filter(c=>c.name==='ops_v2_close_ticket').length,2);
+   assert.equal(calls.filter(c=>c.name==='support_tickets'&&c.write).length,0);
    await page.locator('[data-k="tkF"][data-v="closed"]').click();
    assert.match(await page.innerText('[data-a="openTicket"][data-id="ticket"]'),/مغلقة/);
    console.log('Verified pending after sync + reload + other manager, approval, and mobile close + reload without updated_at');
