@@ -254,3 +254,28 @@ test('request and deletion share an in-flight lock, local metrics exclude delete
  vm.runInContext("replaceRows(REQUESTS,[]);rebuildMetrics()",c);
  assert.equal(vm.runInContext("earned('direct')+NOTIFS.length",c),0);
 });
+test('a partial read cannot erase a confirmed deletion while the order is present; a confirmed approval clears it',async()=>{
+ const c=context();await vm.runInContext(`(async()=>{
+   ME='a'; LIVE.store={user:{id:ME,role:'admin'},pendingDeletes:async()=>[]};
+   REQUESTS.push({id:'r'}); LIVE.deletes=[{id:'d',request_id:'r',status:'pending',requested_by:'a'}];
+   await LIVE.refresh(['deletes']);
+ })()`,c);
+ assert.equal(vm.runInContext("deleteActionLabel('r')",c),'بانتظار اعتماد الحذف');
+ assert.ok(vm.runInContext('LIVE.errors.deletes',c));
+ await vm.runInContext("REQUESTS.length=0;LIVE.refresh(['deletes'])",c);
+ assert.equal(vm.runInContext('LIVE.deletes.length',c),0);
+ assert.equal(vm.runInContext('LIVE.errors.deletes',c),undefined);
+});
+test('ticket mappings preserve server statuses and ignore an older refresh after close',async()=>{
+ const c=context();
+ for(const [status,expected] of [['pending','open'],['new','open'],['open','open'],['converted','converted'],['closed','closed'],['resolved','closed'],['other','unknown']]){
+  c.status=status;const row=vm.runInContext('mapTicket({id:17,status})',c);
+  assert.equal(row.id,'17');assert.equal(row.dbStatus,status);assert.equal(row.status,expected);
+ }
+ await vm.runInContext(`(async()=>{
+  TICKETS.push(mapTicket({id:'t',status:'closed'}));
+  LIVE.store={all:async()=>{LIVE.supportVersion++;return [{id:'t',status:'new'}]}};
+  await LIVE.refresh(['support']);
+ })()`,c);
+ assert.equal(vm.runInContext("TICKETS[0].status",c),'closed');
+});

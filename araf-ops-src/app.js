@@ -187,7 +187,7 @@ window.addEventListener('resize', () => syncIndicators());
 function attention() {
   const L = [];
   const deletion=REQUESTS.filter(r=>pendingDelete(r.id));
-  if(deletion.length){const other=deletion.find(r=>String(pendingDelete(r.id).requested_by)!==String(ME)),first=other||deletion[0];L.push({id:'delete-pending',sev:'crit',ic:'alert',t:`${deletion.length} طلبات عليها إجراء حذف`,m:'تظهر علامة الحذف الحمراء في قوائم الطلبات حتى اعتماد الإجراء.',acts:[[deleteActionLabel(first.id),'reviewDelete',first.id,'p']]});}
+  if(deletion.length){const other=deletion.find(r=>!ownDeletion(pendingDelete(r.id))),first=other||deletion[0];L.push({id:'delete-pending',sev:'crit',ic:'alert',t:`${deletion.length} طلبات عليها إجراء حذف`,m:'تظهر علامة الحذف الحمراء في قوائم الطلبات حتى اعتماد الإجراء.',acts:[[deleteActionLabel(first.id),'reviewDelete',first.id,'p']]});}
 
   const unassigned = REQUESTS.filter((r) => !r.assigned_to && isOpen(r)).sort((a, b) => a.created_at - b.created_at);
   const over = unassigned.filter((r) => hoursSince(r.created_at) > SLA.assign);

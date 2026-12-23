@@ -37,7 +37,12 @@ async function run(browser,root,old){
  const page=await browser.newPage({viewport:{width:1366,height:850}});
  let user=1,fail=false;
  try{
- await setup(db);if(!old)await db.exec(migration);
+ await setup(db);
+ if(!old){
+   await db.exec('alter policy fixture on public.request_delete_requests to anon');
+   await db.exec(migration);
+   await db.exec(fs.readFileSync(path.join(root,'supabase/ops-v2-pending-read.sql'),'utf8'));
+ }
  const html=fs.readFileSync(path.join(root,'index.html'),'utf8');
  page.on('pageerror',e=>errors.push(e.message));
  page.on('console',m=>{if(m.type()==='error')errors.push(m.text())});
@@ -94,7 +99,17 @@ async function run(browser,root,old){
  await perform('price',()=>{A.quote({dataset:{id:'r'}});document.querySelector('#livePrice').value='210'});
  await perform('category',()=>{A.changeService({dataset:{id:'r'}});const input=document.querySelector('#liveSv,#liveService');input.value=input.id==='liveSv'?'memo':'direct:memo';input.onchange();document.querySelector('#liveServiceReason').value='synthetic'});
  await perform('delete-request',()=>{askDelete(REQ('r'));document.querySelector('#liveDeleteReason').value='synthetic'});
- user=3;await page.evaluate(async()=>{ME=(await LIVE.store.verify()).id;closeDrawer()});
+ if(!old){
+   await page.evaluate(async()=>{closeDrawer();await LIVE.refresh(['requests','deletes'],true)});
+   const marker='.crow[data-id="r"] .delete-marker';
+   assert.match(await page.innerText(marker),/بانتظار اعتماد الحذف/);
+   await page.reload();await page.waitForFunction(()=>window.ARAF_READY);
+   assert.match(await page.innerText(marker),/بانتظار اعتماد الحذف/);
+   user=3;
+   await page.reload();await page.waitForFunction(()=>window.ARAF_READY);
+   assert.match(await page.innerText(marker),/اعتماد الحذف/);
+   assert.doesNotMatch(await page.innerText(marker),/بانتظار/);
+ }else{user=3;await page.evaluate(async()=>{ME=(await LIVE.store.verify()).id;closeDrawer()});}
  await perform('approve',()=>askDelete(REQ('r')));
  assert.equal(await page.evaluate(()=>!!REQ('r')),false);
  await page.setViewportSize({width:390,height:844});
@@ -112,6 +127,15 @@ async function run(browser,root,old){
    await page.waitForTimeout(5200);assert.equal(calls.filter(c=>c.name.includes('legal')).length,0);
    await page.reload();await page.waitForFunction(()=>window.ARAF_READY);
    assert.equal(await page.evaluate(()=>!!REQ('r')),false);
+   await page.evaluate(()=>{S.tkF='open';go('support')});
+   await page.locator('[data-a="openTicket"][data-id="ticket"]').click();
+   await page.locator('[data-a="tkClose"]').click();
+   await page.waitForFunction(()=>!LIVE.pending.size && TICKETS.find(t=>t.id==='ticket')?.status==='closed',null,{timeout:5000});
+   await page.reload();await page.waitForFunction(()=>window.ARAF_READY);
+   assert.equal(await page.evaluate(()=>TICKETS.find(t=>t.id==='ticket')?.status),'closed');
+   await page.locator('[data-k="tkF"][data-v="closed"]').click();
+   assert.match(await page.innerText('[data-a="openTicket"][data-id="ticket"]'),/مغلقة/);
+   console.log('Verified pending after sync + reload + other manager, approval, and mobile close + reload without updated_at');
  }
  assert.deepEqual(errors,[]);
  console.log(old?'base':'candidate',JSON.stringify(stats), 'checker',calls.filter(c=>c.name.includes('legal')).length);

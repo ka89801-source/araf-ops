@@ -136,7 +136,7 @@ VIEWS.activity = () => {
 /* ==========================================================
    الدعم الفني
    ========================================================== */
-const TK_ST = { open: { l: 'مفتوحة', b: 'b-amber' }, converted: { l: 'حُوّلت إلى طلب', b: 'b-blue' }, closed: { l: 'مغلقة', b: 'b-ghost' } };
+const TK_ST = { unknown: {l:'حالة غير معروفة',b:'b-ghost'}, open: { l: 'مفتوحة', b: 'b-amber' }, converted: { l: 'حُوّلت إلى طلب', b: 'b-blue' }, closed: { l: 'مغلقة', b: 'b-ghost' } };
 VIEWS.support = () => {
   const L = TICKETS.filter((t) => S.tkF === 'all' || t.status === S.tkF);
   return `<div class="page-h"><div><h1 class="h-disp h1">الدعم الفني</h1><div class="sub">${TICKETS.filter((t) => t.status === 'open').length} تذاكر مفتوحة. التذكرة التي تحتاج عملًا قانونيًا تُحوَّل إلى طلب مسعّر</div></div></div>
@@ -148,6 +148,7 @@ VIEWS.support = () => {
 };
 function openTicket(id) {
   const t = TICKETS.find((x) => x.id === id);
+  if(!t)return toast('حدّث قائمة الدعم الفني',{info:true});
   openDrawer(() => ({ head: `<div class="row gap8" style="margin-bottom:6px"><span class="ltr num badge b-ghost">${esc(t.id)}</span><span class="badge ${TK_ST[t.status].b}">${TK_ST[t.status].l}</span><span class="badge b-ghost">${esc(t.channel)}</span></div><h2 class="h2" style="font-weight:600">${esc(t.subject)}</h2><div class="muted" style="font-size:13px">${esc(t.customer)} — ${ago(t.at)}</div>`,
     body: `<div class="note" style="margin-bottom:16px"><p style="font-size:13.5px">${esc(t.body)}</p></div>
     <dl class="kv"><dt>العميل</dt><dd>${esc(t.customer)}</dd><dt>الجوال</dt><dd class="ltr num">${esc(t.phone)}</dd><dt>القناة</dt><dd>${esc(t.channel)}</dd><dt>وصلت</dt><dd>${dmy(t.at)} — ${hm(t.at)}</dd></dl>

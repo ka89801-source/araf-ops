@@ -1,5 +1,5 @@
 /* Shared backend bootstrap: never show demo data or report a failed load as zero. */
-const LIVE = { ready: false, pending: new Set(), errors: {}, deletes: [], refreshPromise: null, requestVersion: 0, deleteVersion: 0, businessVersion: 0, messageVersion: 0, messagesPromise: null };
+const LIVE = { ready: false, pending: new Set(), errors: {}, deletes: [], refreshPromise: null, requestVersion: 0, deleteVersion: 0, supportVersion: 0, businessVersion: 0, messageVersion: 0, messagesPromise: null };
 const liveDate = (v) => v && Number.isFinite(new Date(v).getTime()) ? new Date(v) : null;
 const replaceRows = (target, rows) => target.splice(0, target.length, ...rows);
 const mapActivity = l => {
@@ -95,6 +95,13 @@ function rebuildMetrics() {
   const read = new Set(NOTIFS.filter(n=>!n.unread).map(n=>n.id));
   replaceRows(NOTIFS, REQUESTS.filter(r=>isOpen(r) && (!r.assigned_to || isLate(r))).map(r=>({id:'req:'+r.id,g:'urgent',ic:'file',t:esc(r.customer)+' — '+esc(svName(r)),at:r.created_at,unread:!read.has('req:'+r.id),acts:[['فتح الطلب','req:'+r.id]]})));
 }
+function mapTicket(t) {
+  const state=['new','open','pending'].includes(t.status)?'open':
+    ['closed','resolved'].includes(t.status)?'closed':t.status==='converted'?'converted':'unknown';
+  return {...t,id:String(t.id),customer:t.name || t.customer_name || '',phone:t.phone || t.customer_phone || '',
+    body:t.problem || t.message || t.details || '',subject:t.subject || 'رسالة دعم',
+    channel:t.channel || 'نموذج الموقع',at:liveDate(t.created_at),dbStatus:t.status,status:state};
+}
 LIVE.refresh = async function (sections=null,delta=false) {
   if (LIVE.refreshPromise) {
     if(!sections || delta)return LIVE.refreshPromise;
@@ -103,20 +110,38 @@ LIVE.refresh = async function (sections=null,delta=false) {
   }
   LIVE.refreshPromise = (async () => {
     let changed=!delta;
+    let incomingDeletes;
     const jobs = {
       team: async()=>{ const rows=await LIVE.store.all('employees',{},'id,full_name,email,phone,status,role,created_at,last_login_at'); replaceRows(TEAM, rows.map(mapEmployee)); if(!TEAM.some(t=>t.id===ME)) TEAM.push(mapEmployee({...LIVE.store.user,full_name:LIVE.store.user.name,status:'active'})); },
       requests: async()=>{ const version=LIVE.requestVersion; const rows=await LIVE.store.requests(delta); if(!rows || (delta && ($('#drawer')?.classList.contains('show') || $('#modal')?.classList.contains('show'))) || version!==LIVE.requestVersion || [...LIVE.pending].some(k=>k.startsWith('request:')))return; changed=true; LIVE.store.rows=Object.fromEntries(rows.map(r=>[String(r.id),r])); replaceRows(REQUESTS,rows.map(mapRequest)); },
-      support: async()=>replaceRows(TICKETS,(await LIVE.store.all('support_tickets')).map(t=>({...t,customer:t.name || t.customer_name || '',phone:t.phone || t.customer_phone || '',body:t.problem || t.message || t.details || '',subject:t.subject || 'رسالة دعم',channel:t.channel || 'نموذج الموقع',at:liveDate(t.created_at),status:t.status === 'new' ? 'open' : Object.hasOwn(TK_ST,t.status) ? t.status : 'open'}))),
+      support: async()=>{
+        const version=LIVE.supportVersion,rows=await LIVE.store.all('support_tickets');
+        if(version===LIVE.supportVersion)replaceRows(TICKETS,rows.map(mapTicket));
+      },
       activity: async()=>{const version=LIVE.activityVersion,rows=await LIVE.store.all('request_activity_log',{},'id,request_id,created_at,actor_id,action_type,description',S.route==='activity'?Infinity:40);if(version===LIVE.activityVersion)replaceRows(LOG,rows.map(mapActivity));},
-      deletes: async()=>{ const version=LIVE.deleteVersion,rows=await LIVE.store.all('request_delete_requests',{status:'pending'},'id,request_id,requested_by,requested_by_name,status,created_at');if(version===LIVE.deleteVersion){
-        if(rows.length!==LIVE.deletes.length || rows.some((x,i)=>x.id!==LIVE.deletes[i]?.id))changed=true;
-        LIVE.deletes=rows;
-      } },
+      deletes: async()=>{
+        const version=LIVE.deleteVersion,rows=await LIVE.store.pendingDeletes();
+        if(version===LIVE.deleteVersion)incomingDeletes={version,rows};
+      },
       business: async()=>{const version=LIVE.businessVersion,snapshot=await liveApi('ops-business-snapshot');if(version===LIVE.businessVersion)applyBusiness(snapshot);},
       messages: async()=>{await LIVE.refreshMessages();if(LIVE.errors.messages)throw new Error(LIVE.errors.messages);},
       activation: async()=>{ const version=LIVE.businessVersion,data=await liveApi('ops-business-activation-requests');if(version!==LIVE.businessVersion)return; replaceRows(ACTIVATIONS,(data.requests || []).map(a=>({...a,name:a.entity_name || '',type:a.entity_type || '',contact:a.contact_name || a.contact_details || '',phone:a.contact_phone || '',plan:knownPlan(a.requested_plan),at:liveDate(a.created_at),note:a.metadata?.closed_note || a.metadata?.contacted_note || '',cr:a.metadata?.commercial_registration || '',city:a.metadata?.city || '',email:a.metadata?.email || ''}))); }
     };
     await Promise.allSettled(Object.entries(jobs).filter(([key])=>!sections || sections.includes(key)).map(async([key,fn])=>{ try {await fn();delete LIVE.errors[key];}catch(e){LIVE.errors[key]=e.message;} }));
+    // Reconcile only after both lists settle. An approval removes its parent.
+    // An empty/partial read alone is not proof that a confirmed request was approved.
+    if(incomingDeletes && incomingDeletes.version===LIVE.deleteVersion){
+      const next=incomingDeletes.rows,seen=new Set(next.map(d=>String(d.request_id)));
+      const parents=new Set(REQUESTS.map(r=>r.id));
+      const uncertain=LIVE.deletes.filter(d=>!seen.has(String(d.request_id))&&parents.has(String(d.request_id)));
+      if(uncertain.length){
+        LIVE.errors.deletes='توجد طلبات معلّقة لم تؤكّدها آخر مزامنة. حدّث القائمة';
+        next.push(...uncertain);
+      }
+      if(next.length!==LIVE.deletes.length || next.some((x,i)=>x.id!==LIVE.deletes[i]?.id ||
+        x.is_mine!==LIVE.deletes[i]?.is_mine || x.requested_by!==LIVE.deletes[i]?.requested_by))changed=true;
+      LIVE.deletes=next;
+    }
     if(!changed && ['requests','cases'].includes(S.route)){livePaintStatus();paintNav();return;}
     if(!sections || sections.includes('requests'))rebuildMetrics();
     if(LIVE.ready){ livePaintStatus(); if(!LIVE.pending.size && !$('#modal')?.classList.contains('show') && !$('#drawer')?.classList.contains('show') && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || '')) rerender(); }

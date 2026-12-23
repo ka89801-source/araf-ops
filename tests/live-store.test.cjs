@@ -197,3 +197,15 @@ test('delete RPC must confirm the exact target and uses a trusted actor',async()
  await assert.rejects(s.approveDelete({id:'d',request_id:'r',requested_by:'other',status:'pending'}),/لم يؤكد/);
  await assert.rejects(s.requestDelete('r','sample'),/لم يؤكد/);
 });
+test('ticket closure writes status only, verifies returned id and status, and never closes a converted ticket',async()=>{
+ const db=mockDB(()=>({data:{id:'t',status:'closed'}})),s=store(db);
+ for(const dbStatus of ['pending','new','open']){
+  await s.closeTicket({id:'t',dbStatus});
+  assert.deepEqual(db.calls.at(-1).update,[{status:'closed'}]);
+  assert.deepEqual(db.calls.at(-1).filters,[['eq','id','t'],['eq','status',dbStatus]]);
+ }
+ for(const dbStatus of ['converted','closed','unknown',null])await assert.rejects(s.closeTicket({id:'t',dbStatus}));
+ assert.equal(db.calls.length,3);
+ for(const data of [null,{id:'t',status:'new'},{id:'x',status:'closed'}])
+  await assert.rejects(store(mockDB(()=>({data}))).closeTicket({id:'t',dbStatus:'new'}));
+});

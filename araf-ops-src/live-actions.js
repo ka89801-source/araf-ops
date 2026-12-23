@@ -173,7 +173,7 @@ A.qaSave=el=>LIVE.run('create:'+el.dataset.k,async()=>{
   }
   if(k==='ticket'){
     if(!val('qPhone') || !val('qDet'))throw new Error('أدخل الجوال ونص الرسالة');
-    return LIVE.store.insert('support_tickets',{name:val('qName'),phone:val('qPhone'),problem:[val('qSubject'),val('qDet')].filter(Boolean).join('\n'),status:'new',created_at:now,updated_at:now});
+    return LIVE.store.insert('support_tickets',{name:val('qName'),phone:val('qPhone'),problem:[val('qSubject'),val('qDet')].filter(Boolean).join('\n'),status:'new',created_at:now});
   }
   if(k==='ent') {
     LIVE.store.requireUser(true);
@@ -189,20 +189,33 @@ A.doConvert=el=>LIVE.run('ticket:'+el.dataset.id,async()=>{
   closeDrawer();
 },'حُوّلت التذكرة إلى طلب',{button:el,refresh:['support','requests']});
 A.tkClose=el=>LIVE.run('ticket:'+el.dataset.id,async()=>{
-  const {data,error}=await LIVE.store.db.from('support_tickets').update({status:'closed',updated_at:new Date().toISOString()}).eq('id',el.dataset.id).in('status',['new','open']).select('id').single();
-  if(error||!data)throw new Error(error?.message||'تعذر إغلاق التذكرة');closeDrawer();
-},'أُغلقت التذكرة. لم تُرسل رسالة للعميل',{button:el,refresh:['support']});
+  const ticket=TICKETS.find(t=>t.id===el.dataset.id);
+  const saved=await LIVE.store.closeTicket(ticket);
+  LIVE.supportVersion++;
+  const current=TICKETS.find(t=>t.id===el.dataset.id);
+  if(current)Object.assign(current,saved,{id:el.dataset.id,status:'closed',dbStatus:'closed'});
+  if($('#drawer')?.contains(el))closeDrawer();
+},'أُغلقت التذكرة. لم تُرسل رسالة للعميل',{button:el,busyLabel:'جارٍ الإغلاق…'});
 const canManage=()=>['admin','manager'].includes(LIVE.store?.user?.role);
 const pendingDelete=id=>LIVE.deletes.find(d=>String(d.request_id)===String(id));
-function deleteActionLabel(id){const p=pendingDelete(id);return !p?'حذف الطلب':String(p.requested_by)===String(ME)?'بانتظار اعتماد الحذف':canManage()?'اعتماد الحذف':'طلب حذف معلّق';}
+const ownDeletion=p=>p.is_mine===true || String(p.requested_by)===String(ME);
+function deleteActionLabel(id){const p=pendingDelete(id);return !p?(LIVE.errors.deletes?'تحديث حالة الحذف':'حذف الطلب'):ownDeletion(p)?'بانتظار اعتماد الحذف':canManage()?'اعتماد الحذف':'طلب حذف معلّق';}
 function deleteMarker(id){
   const p=pendingDelete(id);if(!p)return '';
   return `<button class="delete-marker" data-a="reviewDelete" data-id="${esc(id)}" aria-label="${esc(deleteActionLabel(id))}">${ic('alert','width="14" height="14"')}<span>${deleteActionLabel(id)}</span></button>`;
 }
 function askDelete(r){
+  if(!r)return toast('تغيّر الطلب، حدّث القائمة',{info:true});
+  if(LIVE.errors.deletes){
+    return LIVE.refresh(['requests','deletes']).then(()=>{
+      if(LIVE.errors.deletes)return toast('تعذر التحقق من حالة الحذف. '+LIVE.errors.deletes,{info:true});
+      refreshDrawer();
+      toast('تحدّثت حالة الحذف. راجع الطلب قبل المتابعة');
+    });
+  }
   const pending=pendingDelete(r.id);
   if(pending){
-    const own=String(pending.requested_by)===String(ME);
+    const own=ownDeletion(pending);
     if(own || !canManage()){
       openModal(`<div class="m-h"><h3 class="h2">بانتظار اعتماد الحذف</h3></div><div class="m-b"><p>طلبه: ${esc(pending.requested_by_name || '')}</p><p>يلزم اعتماد الحذف من مستخدم إداري آخر. لم يُحذف الطلب بعد.</p></div><div class="m-f"><button class="btn btn-s" data-a="mClose">إغلاق</button></div>`);return;
     }
@@ -218,7 +231,8 @@ function askDelete(r){
     liveForm('حذف الطلب',`<p>سيُرسل طلب الحذف للاعتماد من مستخدم إداري آخر.</p>`+liveNote('سبب الحذف','liveDeleteReason'),()=>LIVE.run('delete:'+r.id,async()=>{
       LIVE.store.requireUser(true); const reason=val('liveDeleteReason');if(!reason)throw new Error('اكتب سبب الحذف');
       const {pending,activity}=await LIVE.store.requestDelete(r.id,reason);
-      LIVE.deleteVersion++;LIVE.deletes.push(pending);
+      LIVE.deleteVersion++;LIVE.deletes=LIVE.deletes.filter(d=>String(d.request_id)!==String(r.id));
+      LIVE.deletes.push({...pending,is_mine:true});
       if(activity)LIVE.acceptActivity(activity);
     },'سُجّل طلب الحذف وينتظر اعتماد مستخدم آخر'),'حذف الطلب');
   }

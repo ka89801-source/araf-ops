@@ -171,6 +171,28 @@
         p_payment_status: payment });
       if (error || data?.ok!==true) throw new Error(error?.message || 'تعذر تأكيد التحويل'); return data;
     }
+    async closeTicket(ticket) {
+      this.requireUser();
+      const status=ticket?.dbStatus;
+      if (!ticket?.id || !['open','pending','new'].includes(status))
+        throw new Error('راجع حالة التذكرة قبل إغلاقها');
+      const {data:saved,error}=await this.db.from('support_tickets').update({status:'closed'})
+        .eq('id',ticket.id).eq('status',status).select('id,status').maybeSingle();
+      if(error)throw new Error(error.message || 'تعذر حفظ الإغلاق');
+      if (String(saved?.id)!==String(ticket.id) || saved?.status!=='closed')
+        throw new Error('لم يتأكد إغلاق التذكرة. حدّث القائمة وراجع صلاحية الإغلاق');
+      return saved;
+    }
+    async pendingDeletes() {
+      this.requireUser();
+      if(!['admin','manager'].includes(this.user.role))return [];
+      const rows=await this.all('request_delete_requests',{status:'pending'},
+        'id,request_id,requested_by,requested_by_name,status,created_at');
+      if(!Array.isArray(rows)||rows.some(row=>!row?.id||!row.request_id||row.status!=='pending'))
+        throw new Error('تعذر التحقق من طلبات الحذف المعلّقة');
+      return rows.map(row=>({...row,is_mine:String(row.requested_by)===String(this.user.id) ||
+        (!!this.user.auth_user_id && String(row.requested_by)===this.user.auth_user_id)}));
+    }
     async requestDelete(id,reason){
       this.requireUser(true);
       if(!reason.trim())throw new Error('اكتب سبب الحذف');
@@ -180,7 +202,7 @@
     }
     async approveDelete(request) {
       this.requireUser(true);
-      if (!request?.id || request.status !== 'pending' || String(request.requested_by)===String(this.user.id)) throw new Error('يلزم اعتماد طلب الحذف من مستخدم آخر');
+      if (!request?.id || request.status !== 'pending' || request.is_mine===true || String(request.requested_by)===String(this.user.id)) throw new Error('يلزم اعتماد طلب الحذف من مستخدم آخر');
       const result=await this.v2Rpc('ops_v2_delete_request',{p_id:request.request_id,p_pending:request.id,p_reason:null,p_version:this.rows[request.request_id]?.updated_at??null});
       if(result.deleted!==true||String(result.id)!==String(request.request_id))throw new Error('لم يؤكد الخادم الحذف');
       return result;
