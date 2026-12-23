@@ -2598,7 +2598,7 @@ window.addEventListener('resize', () => syncIndicators());
 function attention() {
   const L = [];
   const deletion=REQUESTS.filter(r=>pendingDelete(r.id));
-  if(deletion.length){const other=deletion.find(r=>String(pendingDelete(r.id).requested_by)!==String(ME)),first=other||deletion[0];L.push({id:'delete-pending',sev:'crit',ic:'alert',t:`${deletion.length} طلبات عليها إجراء حذف`,m:'تظهر علامة الحذف الحمراء في قوائم الطلبات حتى اعتماد الإجراء.',acts:[[deleteActionLabel(first.id),'reviewDelete',first.id,'p']]});}
+  if(deletion.length){const other=deletion.find(r=>!ownDeletion(pendingDelete(r.id))),first=other||deletion[0];L.push({id:'delete-pending',sev:'crit',ic:'alert',t:`${deletion.length} طلبات عليها إجراء حذف`,m:'تظهر علامة الحذف الحمراء في قوائم الطلبات حتى اعتماد الإجراء.',acts:[[deleteActionLabel(first.id),'reviewDelete',first.id,'p']]});}
 
   const unassigned = REQUESTS.filter((r) => !r.assigned_to && isOpen(r)).sort((a, b) => a.created_at - b.created_at);
   const over = unassigned.filter((r) => hoursSince(r.created_at) > SLA.assign);
@@ -3402,7 +3402,7 @@ VIEWS.activity = () => {
 /* ==========================================================
    الدعم الفني
    ========================================================== */
-const TK_ST = { open: { l: 'مفتوحة', b: 'b-amber' }, converted: { l: 'حُوّلت إلى طلب', b: 'b-blue' }, closed: { l: 'مغلقة', b: 'b-ghost' } };
+const TK_ST = { unknown: {l:'حالة غير معروفة',b:'b-ghost'}, open: { l: 'مفتوحة', b: 'b-amber' }, converted: { l: 'حُوّلت إلى طلب', b: 'b-blue' }, closed: { l: 'مغلقة', b: 'b-ghost' } };
 VIEWS.support = () => {
   const L = TICKETS.filter((t) => S.tkF === 'all' || t.status === S.tkF);
   return `<div class="page-h"><div><h1 class="h-disp h1">الدعم الفني</h1><div class="sub">${TICKETS.filter((t) => t.status === 'open').length} تذاكر مفتوحة. التذكرة التي تحتاج عملًا قانونيًا تُحوَّل إلى طلب مسعّر</div></div></div>
@@ -3414,6 +3414,7 @@ VIEWS.support = () => {
 };
 function openTicket(id) {
   const t = TICKETS.find((x) => x.id === id);
+  if(!t)return toast('حدّث قائمة الدعم الفني',{info:true});
   openDrawer(() => ({ head: `<div class="row gap8" style="margin-bottom:6px"><span class="ltr num badge b-ghost">${esc(t.id)}</span><span class="badge ${TK_ST[t.status].b}">${TK_ST[t.status].l}</span><span class="badge b-ghost">${esc(t.channel)}</span></div><h2 class="h2" style="font-weight:600">${esc(t.subject)}</h2><div class="muted" style="font-size:13px">${esc(t.customer)} — ${ago(t.at)}</div>`,
     body: `<div class="note" style="margin-bottom:16px"><p style="font-size:13.5px">${esc(t.body)}</p></div>
     <dl class="kv"><dt>العميل</dt><dd>${esc(t.customer)}</dd><dt>الجوال</dt><dd class="ltr num">${esc(t.phone)}</dd><dt>القناة</dt><dd>${esc(t.channel)}</dd><dt>وصلت</dt><dd>${dmy(t.at)} — ${hm(t.at)}</dd></dl>
@@ -4120,6 +4121,28 @@ A.deleteLetter=el=>{
         p_payment_status: payment });
       if (error || data?.ok!==true) throw new Error(error?.message || 'تعذر تأكيد التحويل'); return data;
     }
+    async closeTicket(ticket) {
+      this.requireUser();
+      const status=ticket?.dbStatus;
+      if (!ticket?.id || !['open','pending','new'].includes(status))
+        throw new Error('راجع حالة التذكرة قبل إغلاقها');
+      const {data:saved,error}=await this.db.from('support_tickets').update({status:'closed'})
+        .eq('id',ticket.id).eq('status',status).select('id,status').maybeSingle();
+      if(error)throw new Error(error.message || 'تعذر حفظ الإغلاق');
+      if (String(saved?.id)!==String(ticket.id) || saved?.status!=='closed')
+        throw new Error('لم يتأكد إغلاق التذكرة. حدّث القائمة وراجع صلاحية الإغلاق');
+      return saved;
+    }
+    async pendingDeletes() {
+      this.requireUser();
+      if(!['admin','manager'].includes(this.user.role))return [];
+      const rows=await this.all('request_delete_requests',{status:'pending'},
+        'id,request_id,requested_by,requested_by_name,status,created_at');
+      if(!Array.isArray(rows)||rows.some(row=>!row?.id||!row.request_id||row.status!=='pending'))
+        throw new Error('تعذر التحقق من طلبات الحذف المعلّقة');
+      return rows.map(row=>({...row,is_mine:String(row.requested_by)===String(this.user.id) ||
+        (!!this.user.auth_user_id && String(row.requested_by)===this.user.auth_user_id)}));
+    }
     async requestDelete(id,reason){
       this.requireUser(true);
       if(!reason.trim())throw new Error('اكتب سبب الحذف');
@@ -4129,7 +4152,7 @@ A.deleteLetter=el=>{
     }
     async approveDelete(request) {
       this.requireUser(true);
-      if (!request?.id || request.status !== 'pending' || String(request.requested_by)===String(this.user.id)) throw new Error('يلزم اعتماد طلب الحذف من مستخدم آخر');
+      if (!request?.id || request.status !== 'pending' || request.is_mine===true || String(request.requested_by)===String(this.user.id)) throw new Error('يلزم اعتماد طلب الحذف من مستخدم آخر');
       const result=await this.v2Rpc('ops_v2_delete_request',{p_id:request.request_id,p_pending:request.id,p_reason:null,p_version:this.rows[request.request_id]?.updated_at??null});
       if(result.deleted!==true||String(result.id)!==String(request.request_id))throw new Error('لم يؤكد الخادم الحذف');
       return result;
@@ -4196,7 +4219,7 @@ A.deleteLetter=el=>{
 })(typeof window !== 'undefined' ? window : globalThis);
 
 /* Shared backend bootstrap: never show demo data or report a failed load as zero. */
-const LIVE = { ready: false, pending: new Set(), errors: {}, deletes: [], refreshPromise: null, requestVersion: 0, deleteVersion: 0, businessVersion: 0, messageVersion: 0, messagesPromise: null };
+const LIVE = { ready: false, pending: new Set(), errors: {}, deletes: [], refreshPromise: null, requestVersion: 0, deleteVersion: 0, supportVersion: 0, businessVersion: 0, messageVersion: 0, messagesPromise: null };
 const liveDate = (v) => v && Number.isFinite(new Date(v).getTime()) ? new Date(v) : null;
 const replaceRows = (target, rows) => target.splice(0, target.length, ...rows);
 const mapActivity = l => {
@@ -4292,6 +4315,13 @@ function rebuildMetrics() {
   const read = new Set(NOTIFS.filter(n=>!n.unread).map(n=>n.id));
   replaceRows(NOTIFS, REQUESTS.filter(r=>isOpen(r) && (!r.assigned_to || isLate(r))).map(r=>({id:'req:'+r.id,g:'urgent',ic:'file',t:esc(r.customer)+' — '+esc(svName(r)),at:r.created_at,unread:!read.has('req:'+r.id),acts:[['فتح الطلب','req:'+r.id]]})));
 }
+function mapTicket(t) {
+  const state=['new','open','pending'].includes(t.status)?'open':
+    ['closed','resolved'].includes(t.status)?'closed':t.status==='converted'?'converted':'unknown';
+  return {...t,id:String(t.id),customer:t.name || t.customer_name || '',phone:t.phone || t.customer_phone || '',
+    body:t.problem || t.message || t.details || '',subject:t.subject || 'رسالة دعم',
+    channel:t.channel || 'نموذج الموقع',at:liveDate(t.created_at),dbStatus:t.status,status:state};
+}
 LIVE.refresh = async function (sections=null,delta=false) {
   if (LIVE.refreshPromise) {
     if(!sections || delta)return LIVE.refreshPromise;
@@ -4300,20 +4330,38 @@ LIVE.refresh = async function (sections=null,delta=false) {
   }
   LIVE.refreshPromise = (async () => {
     let changed=!delta;
+    let incomingDeletes;
     const jobs = {
       team: async()=>{ const rows=await LIVE.store.all('employees',{},'id,full_name,email,phone,status,role,created_at,last_login_at'); replaceRows(TEAM, rows.map(mapEmployee)); if(!TEAM.some(t=>t.id===ME)) TEAM.push(mapEmployee({...LIVE.store.user,full_name:LIVE.store.user.name,status:'active'})); },
       requests: async()=>{ const version=LIVE.requestVersion; const rows=await LIVE.store.requests(delta); if(!rows || (delta && ($('#drawer')?.classList.contains('show') || $('#modal')?.classList.contains('show'))) || version!==LIVE.requestVersion || [...LIVE.pending].some(k=>k.startsWith('request:')))return; changed=true; LIVE.store.rows=Object.fromEntries(rows.map(r=>[String(r.id),r])); replaceRows(REQUESTS,rows.map(mapRequest)); },
-      support: async()=>replaceRows(TICKETS,(await LIVE.store.all('support_tickets')).map(t=>({...t,customer:t.name || t.customer_name || '',phone:t.phone || t.customer_phone || '',body:t.problem || t.message || t.details || '',subject:t.subject || 'رسالة دعم',channel:t.channel || 'نموذج الموقع',at:liveDate(t.created_at),status:t.status === 'new' ? 'open' : Object.hasOwn(TK_ST,t.status) ? t.status : 'open'}))),
+      support: async()=>{
+        const version=LIVE.supportVersion,rows=await LIVE.store.all('support_tickets');
+        if(version===LIVE.supportVersion)replaceRows(TICKETS,rows.map(mapTicket));
+      },
       activity: async()=>{const version=LIVE.activityVersion,rows=await LIVE.store.all('request_activity_log',{},'id,request_id,created_at,actor_id,action_type,description',S.route==='activity'?Infinity:40);if(version===LIVE.activityVersion)replaceRows(LOG,rows.map(mapActivity));},
-      deletes: async()=>{ const version=LIVE.deleteVersion,rows=await LIVE.store.all('request_delete_requests',{status:'pending'},'id,request_id,requested_by,requested_by_name,status,created_at');if(version===LIVE.deleteVersion){
-        if(rows.length!==LIVE.deletes.length || rows.some((x,i)=>x.id!==LIVE.deletes[i]?.id))changed=true;
-        LIVE.deletes=rows;
-      } },
+      deletes: async()=>{
+        const version=LIVE.deleteVersion,rows=await LIVE.store.pendingDeletes();
+        if(version===LIVE.deleteVersion)incomingDeletes={version,rows};
+      },
       business: async()=>{const version=LIVE.businessVersion,snapshot=await liveApi('ops-business-snapshot');if(version===LIVE.businessVersion)applyBusiness(snapshot);},
       messages: async()=>{await LIVE.refreshMessages();if(LIVE.errors.messages)throw new Error(LIVE.errors.messages);},
       activation: async()=>{ const version=LIVE.businessVersion,data=await liveApi('ops-business-activation-requests');if(version!==LIVE.businessVersion)return; replaceRows(ACTIVATIONS,(data.requests || []).map(a=>({...a,name:a.entity_name || '',type:a.entity_type || '',contact:a.contact_name || a.contact_details || '',phone:a.contact_phone || '',plan:knownPlan(a.requested_plan),at:liveDate(a.created_at),note:a.metadata?.closed_note || a.metadata?.contacted_note || '',cr:a.metadata?.commercial_registration || '',city:a.metadata?.city || '',email:a.metadata?.email || ''}))); }
     };
     await Promise.allSettled(Object.entries(jobs).filter(([key])=>!sections || sections.includes(key)).map(async([key,fn])=>{ try {await fn();delete LIVE.errors[key];}catch(e){LIVE.errors[key]=e.message;} }));
+    // Reconcile only after both lists settle. An approval removes its parent.
+    // An empty/partial read alone is not proof that a confirmed request was approved.
+    if(incomingDeletes && incomingDeletes.version===LIVE.deleteVersion){
+      const next=incomingDeletes.rows,seen=new Set(next.map(d=>String(d.request_id)));
+      const parents=new Set(REQUESTS.map(r=>r.id));
+      const uncertain=LIVE.deletes.filter(d=>!seen.has(String(d.request_id))&&parents.has(String(d.request_id)));
+      if(uncertain.length){
+        LIVE.errors.deletes='توجد طلبات معلّقة لم تؤكّدها آخر مزامنة. حدّث القائمة';
+        next.push(...uncertain);
+      }
+      if(next.length!==LIVE.deletes.length || next.some((x,i)=>x.id!==LIVE.deletes[i]?.id ||
+        x.is_mine!==LIVE.deletes[i]?.is_mine || x.requested_by!==LIVE.deletes[i]?.requested_by))changed=true;
+      LIVE.deletes=next;
+    }
     if(!changed && ['requests','cases'].includes(S.route)){livePaintStatus();paintNav();return;}
     if(!sections || sections.includes('requests'))rebuildMetrics();
     if(LIVE.ready){ livePaintStatus(); if(!LIVE.pending.size && !$('#modal')?.classList.contains('show') && !$('#drawer')?.classList.contains('show') && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || '')) rerender(); }
@@ -4622,7 +4670,7 @@ A.qaSave=el=>LIVE.run('create:'+el.dataset.k,async()=>{
   }
   if(k==='ticket'){
     if(!val('qPhone') || !val('qDet'))throw new Error('أدخل الجوال ونص الرسالة');
-    return LIVE.store.insert('support_tickets',{name:val('qName'),phone:val('qPhone'),problem:[val('qSubject'),val('qDet')].filter(Boolean).join('\n'),status:'new',created_at:now,updated_at:now});
+    return LIVE.store.insert('support_tickets',{name:val('qName'),phone:val('qPhone'),problem:[val('qSubject'),val('qDet')].filter(Boolean).join('\n'),status:'new',created_at:now});
   }
   if(k==='ent') {
     LIVE.store.requireUser(true);
@@ -4638,20 +4686,33 @@ A.doConvert=el=>LIVE.run('ticket:'+el.dataset.id,async()=>{
   closeDrawer();
 },'حُوّلت التذكرة إلى طلب',{button:el,refresh:['support','requests']});
 A.tkClose=el=>LIVE.run('ticket:'+el.dataset.id,async()=>{
-  const {data,error}=await LIVE.store.db.from('support_tickets').update({status:'closed',updated_at:new Date().toISOString()}).eq('id',el.dataset.id).in('status',['new','open']).select('id').single();
-  if(error||!data)throw new Error(error?.message||'تعذر إغلاق التذكرة');closeDrawer();
-},'أُغلقت التذكرة. لم تُرسل رسالة للعميل',{button:el,refresh:['support']});
+  const ticket=TICKETS.find(t=>t.id===el.dataset.id);
+  const saved=await LIVE.store.closeTicket(ticket);
+  LIVE.supportVersion++;
+  const current=TICKETS.find(t=>t.id===el.dataset.id);
+  if(current)Object.assign(current,saved,{id:el.dataset.id,status:'closed',dbStatus:'closed'});
+  if($('#drawer')?.contains(el))closeDrawer();
+},'أُغلقت التذكرة. لم تُرسل رسالة للعميل',{button:el,busyLabel:'جارٍ الإغلاق…'});
 const canManage=()=>['admin','manager'].includes(LIVE.store?.user?.role);
 const pendingDelete=id=>LIVE.deletes.find(d=>String(d.request_id)===String(id));
-function deleteActionLabel(id){const p=pendingDelete(id);return !p?'حذف الطلب':String(p.requested_by)===String(ME)?'بانتظار اعتماد الحذف':canManage()?'اعتماد الحذف':'طلب حذف معلّق';}
+const ownDeletion=p=>p.is_mine===true || String(p.requested_by)===String(ME);
+function deleteActionLabel(id){const p=pendingDelete(id);return !p?(LIVE.errors.deletes?'تحديث حالة الحذف':'حذف الطلب'):ownDeletion(p)?'بانتظار اعتماد الحذف':canManage()?'اعتماد الحذف':'طلب حذف معلّق';}
 function deleteMarker(id){
   const p=pendingDelete(id);if(!p)return '';
   return `<button class="delete-marker" data-a="reviewDelete" data-id="${esc(id)}" aria-label="${esc(deleteActionLabel(id))}">${ic('alert','width="14" height="14"')}<span>${deleteActionLabel(id)}</span></button>`;
 }
 function askDelete(r){
+  if(!r)return toast('تغيّر الطلب، حدّث القائمة',{info:true});
+  if(LIVE.errors.deletes){
+    return LIVE.refresh(['requests','deletes']).then(()=>{
+      if(LIVE.errors.deletes)return toast('تعذر التحقق من حالة الحذف. '+LIVE.errors.deletes,{info:true});
+      refreshDrawer();
+      toast('تحدّثت حالة الحذف. راجع الطلب قبل المتابعة');
+    });
+  }
   const pending=pendingDelete(r.id);
   if(pending){
-    const own=String(pending.requested_by)===String(ME);
+    const own=ownDeletion(pending);
     if(own || !canManage()){
       openModal(`<div class="m-h"><h3 class="h2">بانتظار اعتماد الحذف</h3></div><div class="m-b"><p>طلبه: ${esc(pending.requested_by_name || '')}</p><p>يلزم اعتماد الحذف من مستخدم إداري آخر. لم يُحذف الطلب بعد.</p></div><div class="m-f"><button class="btn btn-s" data-a="mClose">إغلاق</button></div>`);return;
     }
@@ -4667,7 +4728,8 @@ function askDelete(r){
     liveForm('حذف الطلب',`<p>سيُرسل طلب الحذف للاعتماد من مستخدم إداري آخر.</p>`+liveNote('سبب الحذف','liveDeleteReason'),()=>LIVE.run('delete:'+r.id,async()=>{
       LIVE.store.requireUser(true); const reason=val('liveDeleteReason');if(!reason)throw new Error('اكتب سبب الحذف');
       const {pending,activity}=await LIVE.store.requestDelete(r.id,reason);
-      LIVE.deleteVersion++;LIVE.deletes.push(pending);
+      LIVE.deleteVersion++;LIVE.deletes=LIVE.deletes.filter(d=>String(d.request_id)!==String(r.id));
+      LIVE.deletes.push({...pending,is_mine:true});
       if(activity)LIVE.acceptActivity(activity);
     },'سُجّل طلب الحذف وينتظر اعتماد مستخدم آخر'),'حذف الطلب');
   }
