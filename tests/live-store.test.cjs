@@ -198,7 +198,7 @@ test('delete RPC must confirm the exact target and uses a trusted actor',async()
  await assert.rejects(s.requestDelete('r','sample'),/لم يؤكد/);
 });
 test('ticket closure writes status only, verifies returned id and status, and never closes a converted ticket',async()=>{
- const db=mockDB(()=>({data:{id:'t',status:'closed'}})),s=store(db);
+ const db=mockDB(()=>({data:{id:'t',status:'closed'}})),s=store(db);s.user={id:'e2',role:'employee'};
  for(const dbStatus of ['pending','new','open']){
   await s.closeTicket({id:'t',dbStatus});
   assert.deepEqual(db.calls.at(-1).update,[{status:'closed'}]);
@@ -208,4 +208,24 @@ test('ticket closure writes status only, verifies returned id and status, and ne
  assert.equal(db.calls.length,3);
  for(const data of [null,{id:'t',status:'new'},{id:'x',status:'closed'}])
   await assert.rejects(store(mockDB(()=>({data}))).closeTicket({id:'t',dbStatus:'new'}));
+});
+test('manager closure only sends the current ticket and state and never retries denied or uncertain calls',async()=>{
+ const ticket={id:'t',dbStatus:'open'};
+ const db=mockDB(()=>({data:{id:'t',status:'closed',already_closed:true}}));
+ assert.equal((await store(db).closeTicket(ticket)).already_closed,true);
+ assert.deepEqual(db.calls,[{rpc:'ops_v2_close_ticket',payload:{p_ticket_id:'t',p_status:'open'}}]);
+ for(const code of ['42501','503','PGRST301']){
+   const denied=mockDB(()=>({error:{code,message:'رفض'}}));
+   await assert.rejects(store(denied).closeTicket(ticket),/رفض/);
+   assert.equal(denied.calls.length,1);
+ }
+});
+test('before RPC install distinguish missing rights, concurrent close and conversion, without repeat writes',async()=>{
+ for(const status of ['new','closed','converted','pending']){
+  const db=mockDB(op=>op.rpc?{error:{code:'PGRST202'}}:op.update?{data:null}:{data:{id:'t',status}});
+  const result=store(db).closeTicket({id:'t',dbStatus:'new'});
+  if(status==='closed')assert.equal((await result).already_closed,true);
+  else await assert.rejects(result,status==='converted'?/سبق تحويل/:status==='new'?/تفعيل دالة/:/تغيّرت/);
+  assert.equal(db.calls.filter(op=>op.update).length,1);
+ }
 });

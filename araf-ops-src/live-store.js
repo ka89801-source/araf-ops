@@ -176,12 +176,31 @@
       const status=ticket?.dbStatus;
       if (!ticket?.id || !['open','pending','new'].includes(status))
         throw new Error('راجع حالة التذكرة قبل إغلاقها');
+      const verifySaved=row=>{
+        if(String(row?.id)!==String(ticket.id) || row?.status!=='closed')
+          throw new Error('استجابة إغلاق غير مطابقة. حدّث قائمة الدعم');
+        return {id:ticket.id,status:'closed',already_closed:row.already_closed===true};
+      };
+      const manager=['admin','manager'].includes(this.user.role);
+      if(manager){
+        const {data,error}=await this.db.rpc('ops_v2_close_ticket',{p_ticket_id:String(ticket.id),p_status:status});
+        if(!error)return verifySaved(data);
+        // An old installation may still use direct writes. Never retry a denied
+        // or unconfirmed operation using a different authorization path.
+        if(error.code!=='PGRST202')throw new Error(error.message || 'تعذر تأكيد إغلاق التذكرة');
+      }
       const {data:saved,error}=await this.db.from('support_tickets').update({status:'closed'})
         .eq('id',ticket.id).eq('status',status).select('id,status').maybeSingle();
       if(error)throw new Error(error.message || 'تعذر حفظ الإغلاق');
-      if (String(saved?.id)!==String(ticket.id) || saved?.status!=='closed')
-        throw new Error('لم يتأكد إغلاق التذكرة. حدّث القائمة وراجع صلاحية الإغلاق');
-      return saved;
+      if(saved)return verifySaved(saved);
+      const {data:latest,error:readError}=await this.db.from('support_tickets')
+        .select('id,status').eq('id',ticket.id).maybeSingle();
+      if(readError||!latest||String(latest.id)!==String(ticket.id))
+        throw new Error('تعذرت قراءة التذكرة للتحقق من الإغلاق. حدّث القائمة');
+      if(latest.status==='closed')return verifySaved({...latest,already_closed:true});
+      if(latest.status==='converted')throw new Error('سبق تحويل التذكرة إلى طلب. حدّث القائمة');
+      if(latest.status!==status)throw new Error('تغيّرت حالة التذكرة. حدّث القائمة ثم راجعها');
+      throw new Error(manager?'التذكرة لا تزال مفتوحة. يلزم تفعيل دالة إغلاق الدعم في Supabase':'التذكرة لا تزال مفتوحة. راجع صلاحية الإغلاق مع الإدارة');
     }
     async pendingDeletes() {
       this.requireUser();
